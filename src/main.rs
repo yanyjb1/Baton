@@ -28,18 +28,20 @@ struct CliArgs {
     cmd: String,
     path: String,
     enabled: Vec<String>,
+    fmt_to: Option<score::convert::Style>,
     rehearsal: RehearsalOpts,
 }
 
 fn parse_cli(args: &[String]) -> Result<CliArgs> {
     if args.len() < 3 {
         bail!(
-            "usage:\n  baton check <file.score.yml> [--enable <plugin>]...\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml>\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--roles N] [--rounds N] [--seed N] [--param k=v]... [--script file.jsonl] [--verbose]"
+            "usage:\n  baton check <file.score.yml> [--enable <plugin>]...\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--roles N] [--rounds N] [--seed N] [--param k=v]... [--script file.jsonl] [--verbose]"
         );
     }
     let cmd = args[1].clone();
     let path = args[2].clone();
     let mut enabled = Vec::new();
+    let mut fmt_to = None;
     let mut rehearsal = RehearsalOpts {
         roles: 6,
         rounds: 2,
@@ -86,6 +88,14 @@ fn parse_cli(args: &[String]) -> Result<CliArgs> {
                 rehearsal.script_path = Some(val.clone());
                 i += 2;
             }
+            "--to" => {
+                let val = args.get(i + 1).context("`--to` requires `zh`, `en`, or `score`")?;
+                fmt_to = Some(
+                    score::convert::Style::parse(val)
+                        .with_context(|| format!("invalid `--to` value `{val}` (expected zh|en|score)"))?,
+                );
+                i += 2;
+            }
             "--verbose" => {
                 rehearsal.verbose = true;
                 i += 1;
@@ -97,6 +107,7 @@ fn parse_cli(args: &[String]) -> Result<CliArgs> {
         cmd,
         path,
         enabled,
+        fmt_to,
         rehearsal,
     })
 }
@@ -127,7 +138,11 @@ fn run() -> Result<ExitCode> {
 
     let text = fs::read_to_string(&cli.path).with_context(|| format!("reading `{}`", cli.path))?;
     if cli.cmd == "fmt" {
-        let formatted = score::fmt::format_score_yaml(&text);
+        let converted = match cli.fmt_to {
+            Some(style) => score::convert::convert_keywords(&text, style),
+            None => text.clone(),
+        };
+        let formatted = score::fmt::format_score_yaml(&converted);
         if formatted == text {
             println!("fmt (unchanged): {}", cli.path);
         } else {

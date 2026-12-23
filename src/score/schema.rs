@@ -260,7 +260,7 @@ pub enum SourceExpr {
 pub struct WakeStep {
     #[serde(alias = "targets")]
     pub 对象: SourceExpr,
-    #[serde(alias = "template")]
+    #[serde(alias = "template", alias = "sheet")]
     pub 模板: String,
     #[serde(default, alias = "order")]
     pub 结算顺序: Vec<String>,
@@ -270,7 +270,7 @@ pub struct WakeStep {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SayStep {
-    #[serde(default = "default_all", alias = "to")]
+    #[serde(default = "default_all", alias = "to", alias = "targets")]
     pub 对象: String,
     #[serde(alias = "text", alias = "body", alias = "话术")]
     pub 内容: String,
