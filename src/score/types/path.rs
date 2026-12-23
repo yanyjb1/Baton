@@ -84,7 +84,18 @@ pub(super) fn check_path_exists(
                 }
             }
         }
-        "roles" => {}
+        "roles" => {
+            if rest.len() >= 2 {
+                let field = &rest[1];
+                if !env.role_fields.contains_key(field) && !is_dynamic_key(field) {
+                    let keys: Vec<&str> = env.role_fields.keys().map(String::as_str).collect();
+                    let hint = closest_match(field, &keys)
+                        .map(|s| format!("（你是不是想写 `{s}`？）"))
+                        .unwrap_or_default();
+                    errors.push(format!("{loc}: 未声明的角色字段 `{path}`{hint}"));
+                }
+            }
+        }
         other => {
             if !locals.contains_key(other) && other != "序号" && other != "项" {
                 let mut keys: Vec<&str> = locals.keys().map(String::as_str).collect();
