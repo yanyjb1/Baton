@@ -31,7 +31,7 @@ pub enum Command {
 pub fn parse(argv: &[String]) -> Result<CliArgs> {
     if argv.len() < 2 {
         bail!(
-            "usage:\n  baton init <file.orch.yml|file.orchestrator.yml> [--force]\n  baton check <file.score.yml> [--enable <plugin>]... [--types]\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--roles N] [--rounds N] [--seed N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]"
+            "usage:\n  baton init <file.orch.yml|file.orchestrator.yml> [--force]\n  baton check <file.score.yml> [--enable <plugin>]... [--types]\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--roles N] [--rounds N] [--seed N] [--max-steps N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]"
         );
     }
     let command = match argv[1].as_str() {
@@ -92,6 +92,12 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
             "--seed" => {
                 let val = argv.get(i + 1).context("`--seed` requires a number")?;
                 args.rehearsal.seed = val.parse().context("invalid `--seed` value")?;
+                i += 2;
+            }
+            "--max-steps" => {
+                let val = argv.get(i + 1).context("`--max-steps` requires a number")?;
+                args.rehearsal.max_steps =
+                    Some(val.parse().context("invalid `--max-steps` value")?);
                 i += 2;
             }
             "--param" => {

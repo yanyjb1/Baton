@@ -79,8 +79,11 @@ pub fn init_checkpoint(
     score: &Score,
     round: usize,
     role_names: &[String],
-    params: BTreeMap<String, Value>,
+    params_in: BTreeMap<String, Value>,
 ) -> Checkpoint {
+    // Score-declared `参数` are defaults; caller-supplied params (CLI / orch matrix) override them.
+    let mut params = score.params.clone();
+    params.extend(params_in);
     let seed = params
         .get("seed")
         .and_then(Value::as_u64)

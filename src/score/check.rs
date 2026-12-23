@@ -5,8 +5,15 @@ use serde_json::Value;
 use crate::lang::core::eval::{collect_expr_calls, parse_expr};
 use crate::score::lexicon::keyword;
 use crate::score::schema::{Cond, Score, Step};
+use crate::score::types::{typecheck_score, TypeReport};
 
-
+// Structural plus type validation in one pass, returning the type report for callers that print it.
+pub fn check_score_full(score: &Score) -> (Vec<String>, TypeReport) {
+    let mut errors = check_score(score);
+    let report = typecheck_score(score);
+    errors.extend(report.errors.iter().cloned());
+    (errors, report)
+}
 // Validate a parsed `.score.yml` statically before running.
 pub fn check_score(score: &Score) -> Vec<String> {
     let mut errors = Vec::new();
@@ -41,9 +48,6 @@ pub fn check_score(score: &Score) -> Vec<String> {
     check_segment_cycles(score, &mut errors);
 
     check_steps("大纲", &score.outline, score, &mut errors);
-
-    let report = crate::score::types::typecheck_score(score);
-    errors.extend(report.errors);
 
     errors
 }
