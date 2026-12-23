@@ -13,6 +13,14 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             let hi = args.get(2).and_then(as_num).unwrap_or(1.0);
             json!(v.clamp(lo, hi))
         }
+        "最大" | "max" => match args.iter().filter_map(as_num).reduce(f64::max) {
+            Some(v) => num_json(v),
+            None => Value::Null,
+        },
+        "最小" | "min" => match args.iter().filter_map(as_num).reduce(f64::min) {
+            Some(v) => num_json(v),
+            None => Value::Null,
+        },
         "概率" | "chance" => {
             let p = args.first().and_then(as_num).unwrap_or(0.0);
             json!(rng.chance(p))

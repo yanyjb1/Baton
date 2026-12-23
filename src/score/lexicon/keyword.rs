@@ -124,6 +124,8 @@ pub const FIELD_KEYS: &[Keyword] = &[
 // Built-in pure operators callable via `设.调用` or inline `函数(...)`.
 pub const OPERATORS: &[Keyword] = &[
     kw("限制范围", "clamp", "clamp", "把数值夹到区间"),
+    kw("最大", "max", "max", "取多个数字中的最大值"),
+    kw("最小", "min", "min", "取多个数字中的最小值"),
     rng_kw("概率", "chance", "chance", "按概率返回真假"),
     rng_kw("随机小数", "rand_float", "rand_float", "区间内随机小数"),
     rng_kw("随机整数", "rand_int", "rand_int", "区间内随机整数"),
