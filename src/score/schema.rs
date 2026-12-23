@@ -41,6 +41,7 @@ pub struct Score {
 
 // A named template with parameters and a body containing `{{...}}` placeholders and blocks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TemplateSpec {
     #[serde(default, alias = "params")]
     pub 参数: Vec<String>,
@@ -50,6 +51,7 @@ pub struct TemplateSpec {
 
 // One action contract combining a reply-line pattern (menu + parse) with its settlement steps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ActionSpec {
     #[serde(alias = "format")]
     pub 格式: String,
@@ -184,6 +186,7 @@ impl<'de> Deserialize<'de> for Step {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetStep {
     #[serde(alias = "target")]
     pub 目标: String,
@@ -194,6 +197,7 @@ pub struct SetStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PushStep {
     #[serde(alias = "target")]
     pub 目标: String,
@@ -202,6 +206,7 @@ pub struct PushStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RemoveStep {
     #[serde(alias = "target")]
     pub 目标: String,
@@ -213,6 +218,7 @@ pub struct RemoveStep {
 
 // Create a record under `物.<集合>` with an auto-incrementing id `<前缀><n>`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NewRecordStep {
     #[serde(alias = "collection")]
     pub 集合: String,
@@ -225,6 +231,7 @@ pub struct NewRecordStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IfStep {
     #[serde(alias = "condition")]
     pub 条件: Cond,
@@ -235,6 +242,7 @@ pub struct IfStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RepeatStep {
     #[serde(alias = "times")]
     pub 次数: Value,
@@ -243,6 +251,7 @@ pub struct RepeatStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EachStep {
     #[serde(alias = "source")]
     pub 来源: SourceExpr,
@@ -258,13 +267,14 @@ pub enum SourceExpr {
     Filter {
         #[serde(alias = "filter")]
         筛选: String,
-        #[serde(default, alias = "where")]
+        #[serde(default, alias = "where", alias = "condition")]
         条件: BTreeMap<String, Value>,
     },
     Path(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct WakeStep {
     #[serde(alias = "targets")]
     pub 对象: SourceExpr,
@@ -277,6 +287,7 @@ pub struct WakeStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SayStep {
     #[serde(default = "default_all", alias = "to", alias = "targets")]
     pub 对象: String,
@@ -289,6 +300,7 @@ fn default_all() -> String {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProbeStep {
     #[serde(alias = "targets")]
     pub 对象: SourceExpr,
@@ -303,6 +315,7 @@ fn default_one() -> usize {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct NextRoundSpec {
     #[serde(default, alias = "carry")]
     pub 延续: BTreeMap<String, String>,
@@ -310,6 +323,7 @@ pub struct NextRoundSpec {
 
 // A judge-invoked re-ask: re-run one role's most recent wake verbatim and settle the new reply.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RetryStep {
     #[serde(alias = "role")]
     pub 角色: String,

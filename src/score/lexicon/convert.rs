@@ -32,10 +32,12 @@ pub fn convert_keywords(input: &str, style: Style) -> String {
             rewrite_key_on_line(code, keyword::TOP_KEYS, style)
         } else {
             let step_rw = rewrite_key_on_line(code, &inner, style);
-            rewrite_flow_map_keys(&step_rw, &inner, style)
+            let flow_rw = rewrite_flow_map_keys(&step_rw, &inner, style);
+            rewrite_source_map_keys(&flow_rw, style)
         };
         let with_tags = rewrite_template_tags(&rewritten, style);
-        out.push(format!("{with_tags}{comment}"));
+        let with_expr = rewrite_expr_keys_line(&with_tags, style);
+        out.push(format!("{with_expr}{comment}"));
 
         let code_trim = code.trim_end();
         if code_trim.ends_with('|')
@@ -178,6 +180,54 @@ fn rewrite_flow_map_keys(line: &str, table: &[Keyword], style: Style) -> String 
     out
 }
 
+// Convert a `筛选`/`filter` source key and its sibling `条件`/`where` key together; bare if-step conditions are left alone.
+fn rewrite_source_map_keys(line: &str, style: Style) -> String {
+    if !line.contains('{') {
+        return line.to_string();
+    }
+    let filter_key = match style {
+        Style::Zh => "筛选",
+        Style::Score => "filter",
+        Style::En => "filter",
+    };
+    let where_key = match style {
+        Style::Zh => "条件",
+        Style::Score => "where",
+        Style::En => "where",
+    };
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    let mut depth = 0i32;
+    let mut filter_depth: Option<i32> = None;
+    loop {
+        let candidates = ["筛选:", "filter:", "条件:", "condition:", "where:"];
+        let next = candidates
+            .iter()
+            .filter_map(|k| rest.find(k).map(|i| (i, k.len())))
+            .min_by_key(|(i, _)| *i);
+        let Some((i, len)) = next else {
+            out.push_str(rest);
+            break;
+        };
+        depth += rest[..i].matches('{').count() as i32 - rest[..i].matches('}').count() as i32;
+        let is_filter = rest[i..i + len] == *"筛选:" || rest[i..i + len] == *"filter:";
+        out.push_str(&rest[..i]);
+        if is_filter {
+            filter_depth = Some(depth);
+            out.push_str(filter_key);
+            out.push(':');
+        } else if filter_depth == Some(depth) {
+            out.push_str(where_key);
+            out.push(':');
+            filter_depth = None;
+        } else {
+            out.push_str(&rest[i..i + len]);
+        }
+        rest = &rest[i + len..];
+    }
+    out
+}
+
 // Rewrite built-in prefixes and block keywords inside `{{...}}` tags.
 fn rewrite_template_tags(line: &str, style: Style) -> String {
     if !line.contains("{{") {
@@ -224,18 +274,20 @@ fn rewrite_template_tags(line: &str, style: Style) -> String {
             format!("/{if_kw}")
         } else if tag == "/遍历" || tag == "/each" {
             format!("/{each_kw}")
+        } else if tag == "否则" || tag == "else" {
+            if style == Style::Zh { "否则".to_string() } else { "else".to_string() }
         } else if let Some(cond) = tag
             .strip_prefix("如果 ")
             .or_else(|| tag.strip_prefix("if "))
         {
-            format!("{if_kw} {cond}")
+            format!("{if_kw} {}", rewrite_expr_funcs(cond, style))
         } else if let Some(body) = tag
             .strip_prefix("遍历 ")
             .or_else(|| tag.strip_prefix("each "))
         {
-            format!("{each_kw} {body}")
+            format!("{each_kw} {}", rewrite_expr_funcs(body, style))
         } else {
-            raw_tag.to_string()
+            rewrite_expr_funcs(raw_tag, style)
         };
         out.push_str("{{");
         out.push_str(&new_tag);
@@ -244,6 +296,116 @@ fn rewrite_template_tags(line: &str, style: Style) -> String {
     }
     out.push_str(rest);
     out
+}
+
+// Rewrite bare builtin function names in expression text: identifiers followed by `(` outside quotes.
+fn rewrite_expr_funcs(text: &str, style: Style) -> String {
+    if !text.contains('(') {
+        return text.to_string();
+    }
+    let tables = [keyword::OPERATORS, keyword::GRAPH_OPS, keyword::QUERY_FUNCS];
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+    let mut in_quote: Option<char> = None;
+    while let Some((idx, c)) = chars.next() {
+        if let Some(q) = in_quote {
+            out.push(c);
+            if c == q {
+                in_quote = None;
+            }
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            in_quote = Some(c);
+            out.push(c);
+            continue;
+        }
+        if is_key_char(c) {
+            let start = idx;
+            let mut end = idx + c.len_utf8();
+            while let Some(&(ni, nc)) = chars.peek() {
+                if is_key_char(nc) {
+                    end = ni + nc.len_utf8();
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+            let word = &text[start..end];
+            if matches!(chars.peek(), Some(&(_, '('))) {
+                match tables.iter().find_map(|t| lookup(t, word, style)) {
+                    Some(target) => out.push_str(target.split('|').next().unwrap_or(target)),
+                    None => out.push_str(word),
+                }
+            } else {
+                out.push_str(word);
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+// Rewrite builtin function names in the scalar value of an expression-bearing YAML key.
+fn rewrite_expr_keys_line(code: &str, style: Style) -> String {
+    let bytes = code.as_bytes();
+    let mut pos = 0;
+    while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
+        pos += 1;
+    }
+    if code[pos..].starts_with("- ") {
+        pos += 2;
+        while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
+            pos += 1;
+        }
+    }
+    let rest = &code[pos..];
+    // `each` loop header: `<bind> in <source>:` where source may hold builtin calls.
+    if let Some(idx) = rest.find(" in ") {
+        if rest.ends_with(':') && idx > 0 && rest[..idx].chars().all(is_key_char) {
+            let head = &code[..pos];
+            let bind = &rest[..idx];
+            let source = &rest[idx + 4..rest.len() - 1];
+            return format!("{head}{bind} in {}:", rewrite_expr_funcs(source, style));
+        }
+    }
+    let key_len = rest
+        .char_indices()
+        .take_while(|(_, c)| is_key_char(*c))
+        .map(|(i, c)| i + c.len_utf8())
+        .last()
+        .unwrap_or(0);
+    if key_len == 0 {
+        return code.to_string();
+    }
+    let after = &rest[key_len..];
+    if !after.starts_with(':') {
+        return code.to_string();
+    }
+    let key = &rest[..key_len];
+    if !matches!(key, "设" | "set" | "算" | "expr" | "条件" | "condition") {
+        return code.to_string();
+    }
+    format!("{}:{}", &code[..pos + key_len], rewrite_expr_value(&after[1..], style))
+}
+
+// Peel one pair of wrapping YAML quotes, rewrite builtin calls inside, then restore the quotes.
+fn rewrite_expr_value(value: &str, style: Style) -> String {
+    let trimmed = value.trim_start();
+    let lead = &value[..value.len() - trimmed.len()];
+    let (quote, inner) = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        (Some('"'), &trimmed[1..trimmed.len() - 1])
+    } else if trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
+        (Some('\''), &trimmed[1..trimmed.len() - 1])
+    } else {
+        (None, trimmed)
+    };
+    let rewritten = rewrite_expr_funcs(inner, style);
+    match quote {
+        Some(q) => format!("{lead}{q}{rewritten}{q}"),
+        None => format!("{lead}{rewritten}"),
+    }
 }
 
 // Split off a trailing `# comment` outside quotes and `{{...}}`.
