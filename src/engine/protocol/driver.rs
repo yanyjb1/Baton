@@ -245,12 +245,6 @@ pub(crate) fn advance(
                 return Ok(());
             }
             Step::推进回合(spec) => {
-                if !cp.relations.is_empty() {
-                    emit_log(
-                        out,
-                        json!({"type": "round_summary", "round": cp.round, "relations": cp.relations}),
-                    )?;
-                }
                 // Capture carried-over fields before resetting round-scoped variables for the next round.
                 let carried: BTreeMap<String, Value> = spec
                     .as_ref()
@@ -395,9 +389,6 @@ fn render_wake_for(
 ) {
     let mut rscope = scope.clone();
     rscope.insert("role".into(), json!(role_name));
-    if let Some(first_param) = tpl.参数.first() {
-        rscope.insert(first_param.clone(), json!(role_name));
-    }
     let rendered = render_template(&score.templates, cp, &tpl.正文, &rscope);
     out.insert(role_name.to_string(), expand_action_menus(score, &rendered));
 }

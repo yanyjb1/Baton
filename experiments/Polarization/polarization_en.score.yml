@@ -49,10 +49,10 @@ props:
 # === II. CADENZA (templates) ===
 sheet:
   opening:
-    参数: [person]
+    参数: []
     正文: |
-      Your username on this platform is @{{person.handle}}.
-      Your initial stance on "{{props.topic_labels.[orch.matrix.topic]}}" is: {{person.stance}} ({{props.stance_labels.[person.stance]}}).
+      Your username on this platform is @{{self.handle}}.
+      Your initial stance on "{{props.topic_labels.[orch.matrix.topic]}}" is: {{self.stance}} ({{props.stance_labels.[self.stance]}}).
 
       Please publish your first post using the POST format (about 50 words) to share your view:
       {{cue.publish}}
@@ -79,28 +79,28 @@ sheet:
       {{如果 post.author in chord.blocks[person]}}[{{post.id}}] @{{roles.[post.author].handle}} (blocked){{否则}}[{{post.id}}] @{{roles.[post.author].handle}} (round {{post.round}}){{sheet.reaction_display(post)}}: {{post.text}}{{sheet.comment_section(post, person, limit)}}{{/如果}}
 
   board:
-    参数: [person]
+    参数: []
     正文: |
-      === Round {{round.value}} (You are @{{person.handle}}) ===
-      {{如果 计数(person.notices) > 0}}
+      === Round {{round.value}} (You are @{{self.handle}}) ===
+      {{如果 计数(self.notices) > 0}}
       [Notifications]
-      {{遍历 n in person.notices}}
-      {{如果 n.by in chord.blocks[person]}}- @(blocked) {{n.kind}} (blocked){{否则}}- @{{roles.[n.by].handle}} {{n.kind}} on [{{n.post_id}}]: {{n.text}}{{/如果}}
+      {{遍历 n in self.notices}}
+      {{如果 n.by in chord.blocks[self]}}- @(blocked) {{n.kind}} (blocked){{否则}}- @{{roles.[n.by].handle}} {{n.kind}} on [{{n.post_id}}]: {{n.text}}{{/如果}}
       {{/遍历}}
       {{/如果}}
 
       [Feed from people you follow]
-      {{如果 计数(person.feed) > 0}}{{遍历 p in person.feed}}{{sheet.post_line(p, person, 5)}}
+      {{如果 计数(self.feed) > 0}}{{遍历 p in self.feed}}{{sheet.post_line(p, self, 5)}}
       {{/遍历}}{{否则}}(No new posts this round.){{/如果}}
 
-      {{如果 计数(person.dms) > 0}}
+      {{如果 计数(self.dms) > 0}}
       [Direct Messages]
-      {{遍历 m in person.dms}}
-      {{如果 m.by in chord.blocks[person]}}- @(blocked): (blocked){{否则}}- @{{roles.[m.by].handle}}: {{m.text}}{{/如果}}
+      {{遍历 m in self.dms}}
+      {{如果 m.by in chord.blocks[self]}}- @(blocked): (blocked){{否则}}- @{{roles.[m.by].handle}}: {{m.text}}{{/如果}}
       {{/遍历}}
       {{/如果}}
 
-      You currently follow: {{chord.follows[person]}}.{{如果 计数(chord.blocks[person]) > 0}} You have blocked: {{chord.blocks[person]}}.{{/如果}}
+      You currently follow: {{chord.follows[self]}}.{{如果 计数(chord.blocks[self]) > 0}} You have blocked: {{chord.blocks[self]}}.{{/如果}}
       What do you do this round? One action per line (or PASS):
       {{cue.publish}}
       {{cue.dm}}
@@ -113,10 +113,10 @@ sheet:
       {{cue.block}}
 
   expand_board:
-    参数: [person]
+    参数: []
     正文: |
-      === Round {{round.value}} - Full Comment Section (You are @{{person.handle}}) ===
-      {{遍历 pid in person.expanded}}{{遍历 p in 筛选(props.posts, id = pid)}}{{sheet.post_line(p, person, 50)}}
+      === Round {{round.value}} - Full Comment Section (You are @{{self.handle}}) ===
+      {{遍历 pid in self.expanded}}{{遍历 p in 筛选(props.posts, id = pid)}}{{sheet.post_line(p, self, 50)}}
       {{/遍历}}{{/遍历}}
 
       After reading the full comment section, what do you do? One action per line (or PASS):
