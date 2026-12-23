@@ -55,17 +55,17 @@ impl Rng {
 // RNG operators advance `cp.rng` when invoked via `设.调用`.
 pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
     match name {
-        "限制范围" => {
+        "限制范围" | "clamp" => {
             let v = args.first().and_then(as_num).unwrap_or(0.0);
             let lo = args.get(1).and_then(as_num).unwrap_or(0.0);
             let hi = args.get(2).and_then(as_num).unwrap_or(1.0);
             json!(v.clamp(lo, hi))
         }
-        "概率" => {
+        "概率" | "chance" => {
             let p = args.first().and_then(as_num).unwrap_or(0.0);
             json!(rng.chance(p))
         }
-        "随机小数" => {
+        "随机小数" | "rand_float" => {
             let lo = args.first().and_then(as_num).unwrap_or(0.0);
             let hi = args.get(1).and_then(as_num).unwrap_or(1.0);
             if lo >= hi {
@@ -74,7 +74,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 json!(lo + rng.next_f64() * (hi - lo))
             }
         }
-        "随机整数" => {
+        "随机整数" | "rand_int" => {
             let lo = args.first().and_then(as_num).unwrap_or(0.0) as i64;
             let hi = args.get(1).and_then(as_num).unwrap_or(lo as f64) as i64;
             if lo >= hi {
@@ -84,14 +84,14 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 json!(lo + rng.gen_range(0, span) as i64)
             }
         }
-        "选一个" => match args.first() {
+        "选一个" | "choose" | "pick" => match args.first() {
             Some(Value::Array(arr)) if !arr.is_empty() => {
                 let idx = rng.gen_range(0, arr.len());
                 arr[idx].clone()
             }
             _ => Value::Null,
         },
-        "洗牌" => match args.first() {
+        "洗牌" | "shuffle" => match args.first() {
             Some(Value::Array(arr)) => {
                 let mut copy = arr.clone();
                 rng.shuffle(&mut copy);
@@ -99,19 +99,19 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             }
             _ => Value::Array(vec![]),
         },
-        "计数" => match args.first() {
+        "计数" | "count" => match args.first() {
             Some(Value::Array(arr)) => json!(arr.len()),
             Some(Value::Object(map)) => json!(map.len()),
             _ => json!(0),
         },
-        "取前" => {
+        "取前" | "take" => {
             let n = args.get(1).and_then(as_num).unwrap_or(0.0).max(0.0) as usize;
             match args.first() {
                 Some(Value::Array(arr)) => Value::Array(arr.iter().take(n).cloned().collect()),
                 _ => Value::Array(vec![]),
             }
         }
-        "排序" => {
+        "排序" | "sort" => {
             let mut items = args
                 .first()
                 .and_then(Value::as_array)
@@ -121,7 +121,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             let desc = args
                 .get(2)
                 .and_then(Value::as_str)
-                .is_some_and(|s| s == "降序" || s.eq_ignore_ascii_case("desc"));
+                .is_some_and(|s| s == "降序" || s.eq_ignore_ascii_case("desc") || s.eq_ignore_ascii_case("descending"));
             items.sort_by(|a, b| {
                 let va = if field.is_empty() {
                     a
@@ -142,7 +142,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             });
             Value::Array(items)
         }
-        "包含" => {
+        "包含" | "contains" => {
             let item = args.first().cloned().unwrap_or(Value::Null);
             let hit = args
                 .get(1)
@@ -150,7 +150,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 .is_some_and(|a| a.contains(&item));
             json!(hit)
         }
-        "差集" => {
+        "差集" | "difference" => {
             let mut out: Vec<Value> = args
                 .first()
                 .and_then(Value::as_array)
@@ -165,12 +165,12 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             }
             Value::Array(out)
         }
-        "取整" => {
+        "取整" | "floor" => {
             let v = args.first().and_then(as_num).unwrap_or(0.0);
             json!(v.floor() as i64)
         }
-        "按比例分配" => weighted_pool(args, rng),
-        "拼接" => {
+        "按比例分配" | "allocate" => weighted_pool(args, rng),
+        "拼接" | "concat" | "join" => {
             let mut out = String::new();
             for a in args {
                 match a {

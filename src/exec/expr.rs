@@ -189,45 +189,7 @@ fn eval_filter_args(cp: &Checkpoint, args: &[CallArg], scope: &Scope, rng: &mut 
             conds.insert(key.clone(), v);
         }
     }
-    if base_name == "roles" {
-        let out: Vec<Value> = cp
-            .ordered_roles()
-            .into_iter()
-            .filter(|n| {
-                cp.roles.get(n).is_some_and(|props| {
-                    conds
-                        .iter()
-                        .all(|(k, w)| props.get(k).unwrap_or(&Value::Null) == w)
-                })
-            })
-            .map(|n| json!(n))
-            .collect();
-        return Value::Array(out);
-    }
-    let base = read_path(cp, base_name, scope);
-    let items: Vec<Value> = match base {
-        Value::Array(arr) => arr,
-        Value::Object(map) => map
-            .into_iter()
-            .map(|(k, mut v)| {
-                if let Value::Object(o) = &mut v {
-                    o.entry("id".to_string()).or_insert_with(|| json!(k));
-                }
-                v
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    Value::Array(
-        items
-            .into_iter()
-            .filter(|item| {
-                conds
-                    .iter()
-                    .all(|(k, w)| item.get(k).unwrap_or(&Value::Null) == w)
-            })
-            .collect(),
-    )
+    crate::state::paths::apply_filter(cp, base_name, &conds, scope, true)
 }
 
 fn compare_bin(op: BinOp, lv: &Value, rv: &Value) -> bool {

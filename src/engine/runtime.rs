@@ -14,7 +14,9 @@ use crate::exec::steps::{
 use crate::exec::template::render_template;
 use crate::score::check::extract_action_refs;
 use crate::score::schema::{Score, Step};
-use crate::state::checkpoint::{init_checkpoint, Checkpoint, Frame, LoopState, PendingWake};
+use crate::state::checkpoint::{
+    init_checkpoint, Checkpoint, Frame, LoopState, PendingRetry, PendingWake,
+};
 use crate::state::paths::{as_num, read_path, resolve_source, resolve_value, write_path};
 
 #[derive(Debug, Deserialize)]
@@ -65,17 +67,32 @@ pub fn run_stdio(score: &Score) -> Result<()> {
             "result" => {
                 let state = cp.as_mut().context("received `result` before start/load")?;
                 state.round = evt.round;
-                if evt.call.as_deref() == Some("wake") {
-                    if let Some(pending) = state.pending_wake.take() {
-                        handle_wake_result(
-                            score,
-                            &blocks,
-                            state,
-                            &pending,
-                            evt.result.as_ref(),
-                            &mut out,
-                        )?;
+                match evt.call.as_deref() {
+                    Some("wake") => {
+                        if let Some(pending) = state.pending_wake.take() {
+                            handle_wake_result(
+                                score,
+                                &blocks,
+                                state,
+                                &pending,
+                                evt.result.as_ref(),
+                                &mut out,
+                            )?;
+                        }
                     }
+                    Some("retry") => {
+                        if let Some(pending) = state.pending_retry.take() {
+                            handle_retry_result(
+                                score,
+                                &blocks,
+                                state,
+                                &pending,
+                                evt.result.as_ref(),
+                                &mut out,
+                            )?;
+                        }
+                    }
+                    _ => {}
                 }
                 advance(score, &blocks, state, &mut out)?;
             }
@@ -166,6 +183,74 @@ fn handle_wake_result(
     Ok(())
 }
 
+// Settle one re-asked role's fresh reply through the same action pipeline as a wake.
+fn handle_retry_result(
+    score: &Score,
+    blocks: &BlockTable,
+    cp: &mut Checkpoint,
+    pending: &PendingRetry,
+    result: Option<&Value>,
+    out: &mut impl Write,
+) -> Result<()> {
+    let replies = read_wake_replies(result)?;
+    let role_name = pending.role.as_str();
+    let Some(reply_text) = replies.get(&pending.role) else {
+        return Ok(());
+    };
+    if let Some(Value::Object(map)) = cp.roles.get_mut(role_name) {
+        map.insert("最新".into(), json!(reply_text));
+    }
+    let (matched, unmatched) = parse_reply(reply_text, &score.actions, &pending.action_order);
+    if !unmatched.is_empty() {
+        emit_log(
+            out,
+            json!({"type": "unmatched", "round": cp.round, "items": [{"role": role_name, "lines": unmatched}]}),
+        )?;
+    }
+    let required: Vec<&String> = pending
+        .action_order
+        .iter()
+        .filter(|name| score.actions.get(*name).is_some_and(|spec| spec.必填))
+        .collect();
+    let missing: Vec<&String> = required
+        .iter()
+        .copied()
+        .filter(|name| !matched.get(*name).is_some_and(|v| !v.is_empty()))
+        .collect();
+    if !missing.is_empty() {
+        emit_log(
+            out,
+            json!({"type": "missing_required", "round": cp.round, "items": [{"role": role_name, "missing": missing}]}),
+        )?;
+    }
+    for act_name in &pending.action_order {
+        if let Some(instances) = matched.get(act_name) {
+            for inst in instances {
+                emit_log(
+                    out,
+                    json!({"type": "action", "round": cp.round, "actor": role_name, "kind": act_name, "slots": inst.slots}),
+                )?;
+                let mut scope = BTreeMap::new();
+                scope.insert("role".into(), json!(role_name));
+                for (k, v) in &inst.slots {
+                    scope.insert(k.clone(), json!(v));
+                }
+                let mut rel_log = Vec::new();
+                exec_inline_block(
+                    score,
+                    blocks,
+                    cp,
+                    &format!("act:{act_name}"),
+                    &mut scope,
+                    &mut rel_log,
+                );
+                emit_rel_deltas(out, cp.round, rel_log)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 // Read wake replies by (offset, len) without inlining the whole file.
 fn read_wake_replies(result: Option<&Value>) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
@@ -235,13 +320,13 @@ fn advance(
             continue;
         }
 
-        let step = steps[step_idx].clone();
+        // Borrow the step in place; do not clone the whole (possibly nested) Step tree on every dispatch.
         let mut scope = merged_locals(&cp.pc_stack);
 
-        match step {
-            Step::设(_) | Step::加入(_) | Step::移除(_) | Step::新建(_) => {
+        match &steps[step_idx] {
+            step @ (Step::设(_) | Step::加入(_) | Step::移除(_) | Step::新建(_)) => {
                 let mut rel_log = Vec::new();
-                exec_mut_step(cp, &step, &mut scope, &mut rel_log);
+                exec_mut_step(cp, step, &mut scope, &mut rel_log);
                 emit_rel_deltas(out, cp.round, rel_log)?;
                 cp.pc_stack[top_idx].locals = scope;
                 cp.pc_stack[top_idx].step_idx += 1;
@@ -294,12 +379,12 @@ fn advance(
                 push_frame(cp, &format!("seg:{seg}"), scope);
             }
             Step::记录(data) => {
-                let rendered = resolve_value(cp, &data, &scope);
+                let rendered = resolve_value(cp, data, &scope);
                 emit_log(out, rendered)?;
                 cp.pc_stack[top_idx].step_idx += 1;
             }
             Step::唤醒(w) => {
-                let (args, role_list) = build_wake_args(score, cp, &w, &scope);
+                let (args, role_list) = build_wake_args(score, cp, w, &scope);
                 let action_order = if !w.结算顺序.is_empty() {
                     w.结算顺序.clone()
                 } else {
@@ -315,6 +400,9 @@ fn advance(
                         rscope.insert("role".into(), json!(r));
                         write_path(cp, path, json!([]), &mut rscope);
                     }
+                }
+                for r in &role_list {
+                    cp.last_wake.insert(r.clone(), action_order.clone());
                 }
                 cp.pending_wake = Some(PendingWake {
                     roles: role_list,
@@ -367,6 +455,17 @@ fn advance(
                 }
                 cp.pc_stack[top_idx].step_idx += 1;
                 emit_call(out, "next_round", json!({}), Some(cp))?;
+                return Ok(());
+            }
+            Step::重问(r) => {
+                let role = render_template(&score.templates, cp, &r.角色, &scope);
+                let action_order = cp.last_wake.get(&role).cloned().unwrap_or_default();
+                cp.pending_retry = Some(PendingRetry {
+                    role: role.clone(),
+                    action_order,
+                });
+                cp.pc_stack[top_idx].step_idx += 1;
+                emit_call(out, "retry", json!({ "role": role }), Some(cp))?;
                 return Ok(());
             }
             Step::结束(_) => {

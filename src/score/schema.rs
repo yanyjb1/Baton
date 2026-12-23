@@ -8,41 +8,50 @@ use serde_json::Value;
 pub struct Score {
     #[serde(default, alias = "voice")]
     pub role: BTreeMap<String, Value>,
+
     #[serde(default, alias = "bar")]
     pub round: BTreeMap<String, Value>,
-    #[serde(default, rename = "关系", alias = "chord")]
+
+    #[serde(default, rename = "关系", alias = "relation", alias = "chord")]
     pub relations: BTreeMap<String, Value>,
-    #[serde(default, rename = "物", alias = "props")]
+
+    #[serde(default, rename = "物", alias = "object", alias = "props")]
     pub objects: BTreeMap<String, Value>,
-    #[serde(default, rename = "模板", alias = "sheet")]
+
+    #[serde(default, rename = "模板", alias = "template", alias = "sheet")]
     pub templates: BTreeMap<String, TemplateSpec>,
-    #[serde(default, rename = "动作", alias = "cue")]
+
+    #[serde(default, rename = "动作", alias = "action", alias = "cue")]
     pub actions: BTreeMap<String, ActionSpec>,
-    #[serde(default, rename = "乐段", alias = "phrase")]
+
+    #[serde(default, rename = "乐段", alias = "segment", alias = "phrase")]
     pub segments: BTreeMap<String, Vec<Step>>,
-    #[serde(rename = "流程", alias = "movements")]
+
+    #[serde(rename = "流程", alias = "flow", alias = "movements")]
     pub flows: BTreeMap<String, Vec<Step>>,
 }
 
 // A named template with parameters and a body containing `{{...}}` placeholders and blocks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TemplateSpec {
-    #[serde(default)]
+    #[serde(default, alias = "params")]
     pub 参数: Vec<String>,
+    #[serde(alias = "body")]
     pub 正文: String,
 }
 
 // One action contract combining a reply-line pattern (menu + parse) with its settlement steps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionSpec {
+    #[serde(alias = "format")]
     pub 格式: String,
-    #[serde(default)]
+    #[serde(default, alias = "description")]
     pub 说明: String,
-    #[serde(default, rename = "别名")]
+    #[serde(default, rename = "别名", alias = "aliases")]
     pub aliases: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "required")]
     pub 必填: bool,
-    #[serde(default)]
+    #[serde(default, alias = "execute")]
     pub 执行: Vec<Step>,
 }
 
@@ -61,6 +70,7 @@ pub enum Step {
     唤醒(WakeStep),
     探针(ProbeStep),
     推进回合(Option<NextRoundSpec>),
+    重问(RetryStep),
     结束(Option<bool>),
 }
 
@@ -82,7 +92,7 @@ impl<'de> Deserialize<'de> for Step {
         let err =
             |e: serde_json::Error| serde::de::Error::custom(format!("步骤 `{k}` 格式错误: {e}"));
         match k.as_str() {
-            "设" => {
+            "设" | "set" => {
                 if let Some(s) = v.as_str() {
                     let (lhs, rhs) = crate::exec::expr::split_assign(s).ok_or_else(|| {
                         serde::de::Error::custom(format!("`设` 算式格式应为 `目标 = 表达式`: `{s}`"))
@@ -96,22 +106,22 @@ impl<'de> Deserialize<'de> for Step {
                     Ok(Step::设(serde_json::from_value(v.clone()).map_err(err)?))
                 }
             }
-            "加入" => Ok(Step::加入(
+            "加入" | "add" => Ok(Step::加入(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "移除" => Ok(Step::移除(
+            "移除" | "remove" => Ok(Step::移除(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "新建" => Ok(Step::新建(
+            "新建" | "create" => Ok(Step::新建(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "如果" => Ok(Step::如果(
+            "如果" | "if" => Ok(Step::如果(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "重复" => Ok(Step::重复(
+            "重复" | "repeat" => Ok(Step::重复(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "遍历" => {
+            "遍历" | "each" => {
                 let Some(map) = v.as_object() else {
                     return Err(serde::de::Error::custom(
                         "`遍历` 格式应为 `{ 变量 in 来源: [步骤...] }`",
@@ -135,20 +145,23 @@ impl<'de> Deserialize<'de> for Step {
                     步骤: steps,
                 }))
             }
-            "调用" => Ok(Step::调用(
+            "调用" | "call" => Ok(Step::调用(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "记录" => Ok(Step::记录(v.clone())),
-            "唤醒" => Ok(Step::唤醒(
+            "记录" | "log" => Ok(Step::记录(v.clone())),
+            "唤醒" | "wake" => Ok(Step::唤醒(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
             "探针" | "listen" => Ok(Step::探针(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "推进回合" | "next_bar" => Ok(Step::推进回合(
+            "推进回合" | "advance" | "next_bar" => Ok(Step::推进回合(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "结束" | "fine" => Ok(Step::结束(
+            "重问" | "retry" | "recall" => Ok(Step::重问(
+                serde_json::from_value(v.clone()).map_err(err)?,
+            )),
+            "结束" | "end" | "fine" => Ok(Step::结束(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
             other => Err(serde::de::Error::custom(format!(
@@ -160,59 +173,70 @@ impl<'de> Deserialize<'de> for Step {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SetStep {
+    #[serde(alias = "target")]
     pub 目标: String,
-    #[serde(default)]
+    #[serde(default, alias = "value")]
     pub 值: Option<Value>,
-    #[serde(default)]
+    #[serde(default, alias = "expr")]
     pub 算: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PushStep {
+    #[serde(alias = "target")]
     pub 目标: String,
+    #[serde(alias = "value")]
     pub 值: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RemoveStep {
+    #[serde(alias = "target")]
     pub 目标: String,
-    #[serde(default)]
+    #[serde(default, alias = "value")]
     pub 值: Option<Value>,
-    #[serde(default)]
+    #[serde(default, alias = "condition")]
     pub 条件: Option<Cond>,
 }
 
 // Create a record under `物.<集合>` with an auto-incrementing id `<前缀><n>`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewRecordStep {
+    #[serde(alias = "collection")]
     pub 集合: String,
-    #[serde(default)]
+    #[serde(default, alias = "prefix")]
     pub 前缀: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "fields")]
     pub 字段: BTreeMap<String, Value>,
-    #[serde(default)]
+    #[serde(default, alias = "bind")]
     pub 记为: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IfStep {
+    #[serde(alias = "condition")]
     pub 条件: Cond,
+    #[serde(alias = "then")]
     pub 那么: Vec<Step>,
-    #[serde(default)]
+    #[serde(default, alias = "else")]
     pub 否则: Vec<Step>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RepeatStep {
+    #[serde(alias = "times")]
     pub 次数: Value,
+    #[serde(alias = "steps")]
     pub 步骤: Vec<Step>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EachStep {
+    #[serde(alias = "source")]
     pub 来源: SourceExpr,
-    #[serde(default)]
+    #[serde(default, alias = "bind")]
     pub 记为: Option<String>,
+    #[serde(alias = "steps")]
     pub 步骤: Vec<Step>,
 }
 
@@ -220,8 +244,9 @@ pub struct EachStep {
 #[serde(untagged)]
 pub enum SourceExpr {
     Filter {
+        #[serde(alias = "filter")]
         筛选: String,
-        #[serde(default)]
+        #[serde(default, alias = "where")]
         条件: BTreeMap<String, Value>,
     },
     Path(String),
@@ -229,19 +254,23 @@ pub enum SourceExpr {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WakeStep {
+    #[serde(alias = "targets")]
     pub 对象: SourceExpr,
+    #[serde(alias = "template")]
     pub 模板: String,
-    #[serde(default)]
+    #[serde(default, alias = "order")]
     pub 结算顺序: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "clear")]
     pub 发完清空: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProbeStep {
+    #[serde(alias = "targets")]
     pub 对象: SourceExpr,
+    #[serde(alias = "prompt")]
     pub 话术: String,
-    #[serde(default = "default_one")]
+    #[serde(default = "default_one", alias = "times")]
     pub 次数: usize,
 }
 
@@ -251,15 +280,25 @@ fn default_one() -> usize {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NextRoundSpec {
-    #[serde(default)]
+    #[serde(default, alias = "carry")]
     pub 延续: BTreeMap<String, String>,
+}
+
+// A judge-invoked re-ask: re-run one role's most recent wake verbatim and settle the new reply.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetryStep {
+    #[serde(alias = "role")]
+    pub 角色: String,
 }
 
 // Condition for step-level `如果` and `移除`: either a probability check (advances RNG) or an expression string.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Cond {
-    Prob { 概率: Value },
+    Prob {
+        #[serde(alias = "probability")]
+        概率: Value,
+    },
     Expr(String),
 }
 

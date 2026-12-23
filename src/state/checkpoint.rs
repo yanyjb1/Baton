@@ -21,6 +21,10 @@ pub struct Checkpoint {
     pub object_seq: BTreeMap<String, usize>,
     pub params: BTreeMap<String, Value>,
     pub pending_wake: Option<PendingWake>,
+    #[serde(default)]
+    pub pending_retry: Option<PendingRetry>,
+    #[serde(default)]
+    pub last_wake: BTreeMap<String, Vec<String>>,
 }
 
 impl Checkpoint {
@@ -63,6 +67,13 @@ pub struct PendingWake {
     pub action_order: Vec<String>,
 }
 
+// A judge-invoked re-ask waiting on the role's fresh reply before it settles.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingRetry {
+    pub role: String,
+    pub action_order: Vec<String>,
+}
+
 // Build the initial checkpoint directly from the score without any hidden magic keys.
 pub fn init_checkpoint(
     score: &Score,
@@ -101,5 +112,7 @@ pub fn init_checkpoint(
         object_seq: BTreeMap::new(),
         params,
         pending_wake: None,
+        pending_retry: None,
+        last_wake: BTreeMap::new(),
     }
 }

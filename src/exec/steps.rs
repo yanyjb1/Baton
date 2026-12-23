@@ -252,7 +252,7 @@ pub fn exec_inline_block(
     scope: &mut Scope,
     rel_log: &mut Vec<RelationDelta>,
 ) {
-    let steps = blocks.get(block_id).to_vec();
+    let steps = blocks.get(block_id);
     for (i, step) in steps.iter().enumerate() {
         match step {
             Step::如果(s) => {

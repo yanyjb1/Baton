@@ -64,65 +64,105 @@ pub fn read_path(cp: &Checkpoint, path: &str, scope: &Scope) -> Value {
     let Some(first) = segs.first().map(String::as_str) else {
         return Value::Null;
     };
-    let root: Value = match first {
-        "round" | "bar" => {
-            if segs.get(1).map(String::as_str) == Some("value") {
+    let rest = &segs[1..];
+    // Each namespace arm returns a borrowed subtree and lets `descend_ref` walk the rest without cloning whole collections.
+    match first {
+        "round" | "bar" | "phase" => {
+            if rest.first().map(String::as_str) == Some("value") {
                 return json!(cp.round);
             }
-            Value::Object(cp.round_vars.clone().into_iter().collect())
+            match rest.split_first() {
+                Some((k, tail)) => match cp.round_vars.get(k) {
+                    Some(v) => descend_ref(v, tail),
+                    None => Value::Null,
+                },
+                None => Value::Object(cp.round_vars.clone().into_iter().collect()),
+            }
         }
-        "role" | "voice" => {
+        "role" | "voice" | "self" => {
             let name = scope.get("role").and_then(Value::as_str);
             match name.and_then(|n| cp.roles.get(n)) {
-                Some(v) => v.clone(),
-                None => return Value::Null,
+                Some(v) => descend_ref(v, rest),
+                None => Value::Null,
             }
         }
         "roles" => {
-            if segs.len() == 1 {
+            if rest.is_empty() {
                 return Value::Array(cp.ordered_roles().into_iter().map(|k| json!(k)).collect());
             }
-            let Some(name) = segs.get(1).and_then(|n| cp.roles.get(n)) else {
-                return Value::Null;
-            };
-            return descend(name.clone(), &segs[2..]);
+            match cp.roles.get(&rest[0]) {
+                Some(v) => descend_ref(v, &rest[1..]),
+                None => Value::Null,
+            }
         }
-        "物" | "props" => Value::Object(cp.objects.clone().into_iter().collect()),
-        "关系" | "chord" => serde_json::to_value(&cp.relations).unwrap_or(Value::Null),
+        "物" | "props" | "object" => match rest.split_first() {
+            Some((k, tail)) => match cp.objects.get(k) {
+                Some(v) => descend_ref(v, tail),
+                None => Value::Null,
+            },
+            None => Value::Object(cp.objects.clone().into_iter().collect()),
+        },
+        "关系" | "chord" | "relation" => match rest.split_first() {
+            Some((rel, tail)) => match cp.relations.get(rel) {
+                Some(graph) => {
+                    if tail.is_empty() {
+                        serde_json::to_value(graph).unwrap_or(Value::Null)
+                    } else {
+                        match graph.get(&tail[0]) {
+                            Some(adj) => descend_ref(&json!(adj), &tail[1..]),
+                            None => Value::Null,
+                        }
+                    }
+                }
+                None => Value::Null,
+            },
+            None => serde_json::to_value(&cp.relations).unwrap_or(Value::Null),
+        },
         "matrix" | "orch" => {
-            let val = Value::Object(cp.params.clone().into_iter().collect());
-            let rest = if first == "orch" && segs.get(1).map(String::as_str) == Some("matrix") {
-                &segs[2..]
+            let sub = if first == "orch" && rest.first().map(String::as_str) == Some("matrix") {
+                &rest[1..]
             } else {
-                &segs[1..]
+                rest
             };
-            return descend(val, rest);
+            match sub.split_first() {
+                Some((k, tail)) => match cp.params.get(k) {
+                    Some(v) => descend_ref(v, tail),
+                    None => Value::Null,
+                },
+                None => Value::Object(cp.params.clone().into_iter().collect()),
+            }
         }
         other => match scope.get(other) {
-            Some(lv) if segs.len() > 1 && lv.is_string() => {
+            Some(lv) if !rest.is_empty() && lv.is_string() => {
                 let rname = lv.as_str().unwrap();
-                return descend(deref_local(cp, rname), &segs[1..]);
+                descend(deref_local(cp, rname), rest)
             }
-            Some(lv) => lv.clone(),
-            None => return Value::Null,
+            Some(lv) => descend_ref(lv, rest),
+            None => Value::Null,
         },
-    };
-    descend(root, &segs[1..])
+    }
 }
 
-fn descend(mut cur: Value, segs: &[String]) -> Value {
+// Walk a borrowed value down `segs`, cloning only the requested leaf, never the enclosing collection.
+fn descend_ref(mut cur: &Value, segs: &[String]) -> Value {
     for s in segs {
         cur = match cur {
-            Value::Object(map) => map.get(s).cloned().unwrap_or(Value::Null),
-            Value::Array(arr) => s
-                .parse::<usize>()
-                .ok()
-                .and_then(|i| arr.get(i).cloned())
-                .unwrap_or(Value::Null),
+            Value::Object(map) => match map.get(s) {
+                Some(v) => v,
+                None => return Value::Null,
+            },
+            Value::Array(arr) => match s.parse::<usize>().ok().and_then(|i| arr.get(i)) {
+                Some(v) => v,
+                None => return Value::Null,
+            },
             _ => return Value::Null,
         };
     }
-    cur
+    cur.clone()
+}
+
+fn descend(cur: Value, segs: &[String]) -> Value {
+    descend_ref(&cur, segs)
 }
 
 // Write a value back through the same namespaces a read could address.
@@ -132,7 +172,7 @@ pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Sco
         return;
     }
     match segs[0].as_str() {
-        "role" | "voice" => {
+        "role" | "voice" | "self" => {
             if let Some(rname) = scope.get("role").and_then(Value::as_str).map(String::from) {
                 if let Some(root) = cp.roles.get_mut(&rname) {
                     set_nested(root, &segs[1..], value);
@@ -146,21 +186,21 @@ pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Sco
                 }
             }
         }
-        "round" | "bar" => {
+        "round" | "bar" | "phase" => {
             let mut root = Value::Object(cp.round_vars.clone().into_iter().collect());
             set_nested(&mut root, &segs[1..], value);
             if let Value::Object(map) = root {
                 cp.round_vars = map.into_iter().collect();
             }
         }
-        "物" | "props" => {
+        "物" | "props" | "object" => {
             let mut root = Value::Object(cp.objects.clone().into_iter().collect());
             set_nested(&mut root, &segs[1..], value);
             if let Value::Object(map) = root {
                 cp.objects = map.into_iter().collect();
             }
         }
-        "关系" | "chord" => {
+        "关系" | "chord" | "relation" => {
             if segs.len() >= 2 {
                 let rel = segs[1].clone();
                 let graph = cp.relations.entry(rel).or_default();
@@ -265,7 +305,7 @@ pub fn eval_call(cp: &Checkpoint, text: &str, scope: &Scope) -> Option<Value> {
     }
     let inner = &text[open + 1..text.len() - 1];
     let raw_args = split_args(inner);
-    if func == "筛选" {
+    if func == "筛选" || func == "filter" {
         return Some(eval_filter(cp, &raw_args, scope));
     }
     let args: Vec<Value> = raw_args
@@ -276,6 +316,52 @@ pub fn eval_call(cp: &Checkpoint, text: &str, scope: &Scope) -> Option<Value> {
     Some(crate::exec::ops::call_builtin(func, &args, &mut rng))
 }
 
+// Turn a namespace value into candidate items; `inject_id` fills a missing `id` from the object key.
+fn source_items(base: Value, inject_id: bool) -> Vec<Value> {
+    match base {
+        Value::Array(arr) => arr,
+        Value::Object(map) => map
+            .into_iter()
+            .map(|(k, mut v)| {
+                if inject_id {
+                    if let Value::Object(o) = &mut v {
+                        o.entry("id".to_string()).or_insert_with(|| json!(k));
+                    }
+                }
+                v
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+// The one `筛选` core: role names when base is `roles`, otherwise items of the named namespace filtered by resolved conds.
+pub fn apply_filter(
+    cp: &Checkpoint,
+    base_name: &str,
+    conds: &BTreeMap<String, Value>,
+    scope: &Scope,
+    inject_id: bool,
+) -> Value {
+    if base_name == "roles" {
+        let out: Vec<Value> = cp
+            .ordered_roles()
+            .into_iter()
+            .filter(|n| cp.roles.get(n).is_some_and(|props| conds_match_resolved(props, conds)))
+            .map(|n| json!(n))
+            .collect();
+        return Value::Array(out);
+    }
+    let items = source_items(read_path(cp, base_name, scope), inject_id);
+    Value::Array(
+        items
+            .into_iter()
+            .filter(|item| conds_match_resolved(item, conds))
+            .collect(),
+    )
+}
+
+// Parse `筛选(base, k = v, ...)` string args into resolved conditions, then filter.
 fn eval_filter(cp: &Checkpoint, raw_args: &[&str], scope: &Scope) -> Value {
     let base_name = raw_args.first().map(|s| s.trim()).unwrap_or("");
     let mut conds: BTreeMap<String, Value> = BTreeMap::new();
@@ -285,44 +371,17 @@ fn eval_filter(cp: &Checkpoint, raw_args: &[&str], scope: &Scope) -> Value {
             conds.insert(k.trim().to_string(), resolve_value(cp, &parsed, scope));
         }
     }
-    if base_name == "roles" {
-        let out: Vec<Value> = cp
-            .ordered_roles()
-            .into_iter()
-            .filter(|n| {
-                cp.roles
-                    .get(n)
-                    .is_some_and(|props| conds_match_resolved(props, &conds))
-            })
-            .map(|n| json!(n))
-            .collect();
-        return Value::Array(out);
-    }
-    let base = read_path(cp, base_name, scope);
-    let items: Vec<Value> = match base {
-        Value::Array(arr) => arr,
-        Value::Object(map) => map
-            .into_iter()
-            .map(|(k, mut v)| {
-                if let Value::Object(o) = &mut v {
-                    o.entry("id".to_string()).or_insert_with(|| json!(k));
-                }
-                v
-            })
-            .collect(),
-        _ => Vec::new(),
-    };
-    let out: Vec<Value> = items
-        .into_iter()
-        .filter(|item| conds_match_resolved(item, &conds))
-        .collect();
-    Value::Array(out)
+    apply_filter(cp, base_name, &conds, scope, true)
 }
 
 // Parse a template source expression (`筛选(base, k = v, ...)` or a bare path/call).
 pub fn parse_source_str(s: &str) -> SourceExpr {
     let s = s.trim();
-    if let Some(inner) = s.strip_prefix("筛选(").and_then(|x| x.strip_suffix(')')) {
+    let filter_body = s
+        .strip_prefix("筛选(")
+        .or_else(|| s.strip_prefix("filter("))
+        .and_then(|x| x.strip_suffix(')'));
+    if let Some(inner) = filter_body {
         let parts = split_args(inner);
         let base = parts.first().map(|p| p.trim()).unwrap_or("").to_string();
         let mut conds = BTreeMap::new();
@@ -387,40 +446,18 @@ pub fn resolve_source(cp: &Checkpoint, src: &SourceExpr, scope: &Scope) -> Vec<V
             if p == "roles" {
                 cp.role_order.iter().map(|k| json!(k)).collect()
             } else {
-                match read_path(cp, p, scope) {
-                    Value::Array(arr) => arr,
-                    Value::Object(map) => map.into_values().collect(),
-                    _ => Vec::new(),
-                }
+                source_items(read_path(cp, p, scope), false)
             }
         }
         SourceExpr::Filter { 筛选, 条件 } => {
-            let resolved_conds: BTreeMap<String, Value> = 条件
+            let resolved: BTreeMap<String, Value> = 条件
                 .iter()
                 .map(|(k, v)| (k.clone(), resolve_value(cp, v, scope)))
                 .collect();
-            if 筛选 == "roles" {
-                cp.ordered_roles()
-                    .into_iter()
-                    .filter(|n| {
-                        cp.roles
-                            .get(n)
-                            .is_some_and(|props| conds_match_resolved(props, &resolved_conds))
-                    })
-                    .map(|n| json!(n))
-                    .collect()
-            } else {
-                let base = read_path(cp, 筛选, scope);
-                let items: Vec<Value> = match base {
-                    Value::Array(arr) => arr,
-                    Value::Object(map) => map.into_values().collect(),
-                    _ => Vec::new(),
-                };
-                items
-                    .into_iter()
-                    .filter(|item| conds_match_resolved(item, &resolved_conds))
-                    .collect()
-            }
+            apply_filter(cp, 筛选, &resolved, scope, false)
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
         }
     }
 }

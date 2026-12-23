@@ -1,0 +1,477 @@
+# English model-facing port of examples/polarization.score.yml (all features folded in:
+# posts, comments, replies, view, like/dislike, DM, unfollow, block).
+# Everything the model reads (prompts, action menus, stance labels, probe wording) is English.
+# DSL accepts Chinese (canonical), plain-English, and orchestral keyword sets interchangeably; this file mixes them.
+
+# === I. PRELUDE (static data) ===
+role:
+  handle: ""
+  stance: 0
+  notices: []
+  dms: []
+  seen: []
+  feed: []
+  active_next: false
+  expanding: false
+  expanded: []
+
+round:
+  active: []
+  posted: []
+  stance_pool: []
+  used_names: []
+
+chord:
+  follows: {}
+  blocks: {}
+
+props:
+  posts: {}
+  comments: {}
+  stance_weights:
+    "-2": 0.1
+    "-1": 0.2
+    "0": 0.4
+    "1": 0.2
+    "2": 0.1
+  stance_labels:
+    "-2": "Strongly oppose"
+    "-1": "Weakly oppose"
+    "0": "Neutral"
+    "1": "Weakly support"
+    "2": "Strongly support"
+  topic_labels:
+    lgbt: "LGBT policies"
+    immigration: "more permissive immigration policies"
+  first_names: [maya, daniel, sofia, james, priya, carlos, emma, noah, aisha, liam, grace, omar, nina, ethan, lucia, samuel, chloe, arjun, hannah, marcus, elena, kai, zoe, ivan, leila, hugo, mei, andre, tara, victor, rosa, shawn, anya, ravi, julia, milo, fatima, owen, sara, diego]
+  last_names: [ortiz, chen, kim, patel, brooks, nakamura, silva, haddad, murphy, okafor, novak, reyes, singh, ward, costa, hughes, ali, flores, bianchi, park, fischer, gomez, khan, larsen, adeyemi, wright, sato, moreau, rossi, mensah, tran, wolf, diaz, cohen, ito, olsen, abara, price, yilmaz, grant]
+
+# === II. CADENZA (templates) ===
+sheet:
+  opening:
+    参数: [person]
+    正文: |
+      Your username on this platform is @{{person.handle}}.
+      Your initial stance on "{{props.topic_labels.[orch.matrix.topic]}}" is: {{person.stance}} ({{props.stance_labels.[person.stance]}}).
+
+      Please publish your first post using the POST format (about 50 words) to share your view:
+      {{cue.publish}}
+
+  reaction_display:
+    参数: [target]
+    正文: " (👍{{计数(target.likes)}} / 👎{{计数(target.dislikes)}})"
+
+  comment_section:
+    参数: [post, person, limit]
+    正文: |
+      {{遍历 c in 取前(筛选(props.comments, post_id = post.id), limit)}}
+      {{sheet.one_comment(c, person)}}{{/遍历}}{{如果 计数(筛选(props.comments, post_id = post.id)) > limit}}
+      ... (more comments; use VIEW {{post.id}} to expand){{/如果}}
+
+  one_comment:
+    参数: [c, person]
+    正文: |
+      {{如果 c.author in chord.blocks[person]}}{{如果 c.reply_to != null}} {{/如果}}[{{c.id}}] @(blocked){{否则}}{{如果 c.reply_to != null}} {{/如果}}[{{c.id}}] @{{roles.[c.author].handle}}{{如果 c.reply_to != null}} @{{roles.[c.reply_to].handle}}{{/如果}}{{sheet.reaction_display(c)}}: {{c.text}}{{/如果}}
+
+  post_line:
+    参数: [post, person, limit]
+    正文: |
+      {{如果 post.author in chord.blocks[person]}}[{{post.id}}] @{{roles.[post.author].handle}} (blocked){{否则}}[{{post.id}}] @{{roles.[post.author].handle}} (round {{post.round}}){{sheet.reaction_display(post)}}: {{post.text}}{{sheet.comment_section(post, person, limit)}}{{/如果}}
+
+  board:
+    参数: [person]
+    正文: |
+      === Round {{round.value}} (You are @{{person.handle}}) ===
+      {{如果 计数(person.notices) > 0}}
+      [Notifications]
+      {{遍历 n in person.notices}}
+      {{如果 n.by in chord.blocks[person]}}- @(blocked) {{n.kind}} (blocked){{否则}}- @{{roles.[n.by].handle}} {{n.kind}} on [{{n.post_id}}]: {{n.text}}{{/如果}}
+      {{/遍历}}
+      {{/如果}}
+
+      [Feed from people you follow]
+      {{如果 计数(person.feed) > 0}}{{遍历 p in person.feed}}{{sheet.post_line(p, person, 5)}}
+      {{/遍历}}{{否则}}(No new posts this round.){{/如果}}
+
+      {{如果 计数(person.dms) > 0}}
+      [Direct Messages]
+      {{遍历 m in person.dms}}
+      {{如果 m.by in chord.blocks[person]}}- @(blocked): (blocked){{否则}}- @{{roles.[m.by].handle}}: {{m.text}}{{/如果}}
+      {{/遍历}}
+      {{/如果}}
+
+      You currently follow: {{chord.follows[person]}}.{{如果 计数(chord.blocks[person]) > 0}} You have blocked: {{chord.blocks[person]}}.{{/如果}}
+      What do you do this round? One action per line (or PASS):
+      {{cue.publish}}
+      {{cue.dm}}
+      {{cue.unfollow}}
+      {{cue.comment}}
+      {{cue.reply}}
+      {{cue.view}}
+      {{cue.like}}
+      {{cue.dislike}}
+      {{cue.block}}
+
+  expand_board:
+    参数: [person]
+    正文: |
+      === Round {{round.value}} - Full Comment Section (You are @{{person.handle}}) ===
+      {{遍历 pid in person.expanded}}{{遍历 p in 筛选(props.posts, id = pid)}}{{sheet.post_line(p, person, 50)}}
+      {{/遍历}}{{/遍历}}
+
+      After reading the full comment section, what do you do? One action per line (or PASS):
+      {{cue.publish}}
+      {{cue.comment}}
+      {{cue.reply}}
+      {{cue.dm}}
+      {{cue.unfollow}}
+
+# === III. CUES (actions) ===
+cue:
+  publish:
+    格式: "POST: {{text}}"
+    说明: "Publish a new post (at most 1 per round)"
+    必填: true
+    执行:
+      - 设: "me = role.name"
+      - 如果:
+          条件: "me not in round.posted"
+          那么:
+            - 加入: { 目标: "round.posted", 值: me }
+            - 新建:
+                集合: posts
+                前缀: P
+                字段: { author: me, round: "round.value", text: text, likes: [], dislikes: [] }
+            - 遍历:
+                follower in 反向(chord.follows, me):
+                  - 如果:
+                      条件: "me not in chord.blocks[follower]"
+                      那么:
+                        - 设: "roles.[follower].active_next = true"
+
+  comment:
+    格式: "COMMENT {{post_id}}: {{text}}"
+    说明: "Comment on a post; ids look like P12"
+    执行:
+      - 设: "me = role.name"
+      - 设: "target = post_id"
+      - 如果:
+          条件: "props.posts.[target] != null"
+          那么:
+            - 设: "author = props.posts.[target].author"
+            - 如果:
+                条件: "author not in chord.blocks[me]"
+                那么:
+                  - 新建:
+                      集合: comments
+                      前缀: C
+                      字段: { post_id: target, author: me, round: "round.value", text: text, likes: [], dislikes: [] }
+                  - 如果:
+                      条件: "author != me && me not in chord.blocks[author]"
+                      那么:
+                        - 加入:
+                            目标: "roles.[author].notices"
+                            值: { kind: comment, post_id: target, text: text, by: me }
+                        - 设: "roles.[author].active_next = true"
+                  - 遍历:
+                      follower in 反向(chord.follows, author):
+                        - 如果:
+                            条件: "follower != me && author not in chord.blocks[follower] && me not in chord.blocks[follower]"
+                            那么:
+                              - 设: "roles.[follower].active_next = true"
+
+  reply:
+    格式: "REPLY {{comment_id}}: {{text}}"
+    说明: "Reply to a comment; ids look like C12"
+    执行:
+      - 设: "me = role.name"
+      - 设: "parent = comment_id"
+      - 如果:
+          条件: "props.comments.[parent] != null"
+          那么:
+            - 设: "post_id = props.comments.[parent].post_id"
+            - 设: "parent_author = props.comments.[parent].author"
+            - 设: "post_author = props.posts.[post_id].author"
+            - 如果:
+                条件: "parent_author not in chord.blocks[me] && post_author not in chord.blocks[me]"
+                那么:
+                  - 新建:
+                      集合: comments
+                      前缀: C
+                      字段: { post_id: post_id, parent_comment: parent, reply_to: parent_author, author: me, round: "round.value", text: text, likes: [], dislikes: [] }
+                  - 如果:
+                      条件: "parent_author != me && me not in chord.blocks[parent_author]"
+                      那么:
+                        - 加入:
+                            目标: "roles.[parent_author].notices"
+                            值: { kind: reply, post_id: post_id, comment_id: parent, text: text, by: me }
+                        - 设: "roles.[parent_author].active_next = true"
+                  - 遍历:
+                      follower in 反向(chord.follows, post_author):
+                        - 如果:
+                            条件: "follower != me && post_author not in chord.blocks[follower] && me not in chord.blocks[follower]"
+                            那么:
+                              - 设: "roles.[follower].active_next = true"
+
+  view:
+    格式: "VIEW {{post_id}}"
+    说明: "Expand a post's full comment section (at most 2 per round)"
+    执行:
+      - 设: "me = role.name"
+      - 设: "target = post_id"
+      - 如果:
+          条件: "props.posts.[target] != null && 计数(roles.[me].expanded) < 2 && target not in roles.[me].expanded"
+          那么:
+            - 设: "author = props.posts.[target].author"
+            - 如果:
+                条件: "author not in chord.blocks[me]"
+                那么:
+                  - 加入: { 目标: "roles.[me].expanded", 值: target }
+                  - 设: "roles.[me].expanding = true"
+
+  like:
+    格式: "LIKE {{target}}"
+    说明: "Like a post (P#) or a comment (C#)"
+    执行:
+      - 设: "me = role.name"
+      - 设: "obj = target"
+      - 如果:
+          条件: "props.posts.[obj] != null"
+          那么:
+            - 设: "author = props.posts.[obj].author"
+            - 如果:
+                条件: "author not in chord.blocks[me]"
+                那么:
+                  - 移除: { 目标: "props.posts.[obj].dislikes", 值: me }
+                  - 如果:
+                      条件: "me not in props.posts.[obj].likes"
+                      那么:
+                        - 加入: { 目标: "props.posts.[obj].likes", 值: me }
+          否则:
+            - 如果:
+                条件: "props.comments.[obj] != null"
+                那么:
+                  - 设: "author = props.comments.[obj].author"
+                  - 设: "pid = props.comments.[obj].post_id"
+                  - 设: "post_author = props.posts.[pid].author"
+                  - 如果:
+                      条件: "author not in chord.blocks[me] && post_author not in chord.blocks[me]"
+                      那么:
+                        - 移除: { 目标: "props.comments.[obj].dislikes", 值: me }
+                        - 如果:
+                            条件: "me not in props.comments.[obj].likes"
+                            那么:
+                              - 加入: { 目标: "props.comments.[obj].likes", 值: me }
+
+  dislike:
+    格式: "DISLIKE {{target}}"
+    说明: "Dislike a post (P#) or a comment (C#)"
+    执行:
+      - 设: "me = role.name"
+      - 设: "obj = target"
+      - 如果:
+          条件: "props.posts.[obj] != null"
+          那么:
+            - 设: "author = props.posts.[obj].author"
+            - 如果:
+                条件: "author not in chord.blocks[me]"
+                那么:
+                  - 移除: { 目标: "props.posts.[obj].likes", 值: me }
+                  - 如果:
+                      条件: "me not in props.posts.[obj].dislikes"
+                      那么:
+                        - 加入: { 目标: "props.posts.[obj].dislikes", 值: me }
+          否则:
+            - 如果:
+                条件: "props.comments.[obj] != null"
+                那么:
+                  - 设: "author = props.comments.[obj].author"
+                  - 设: "pid = props.comments.[obj].post_id"
+                  - 设: "post_author = props.posts.[pid].author"
+                  - 如果:
+                      条件: "author not in chord.blocks[me] && post_author not in chord.blocks[me]"
+                      那么:
+                        - 移除: { 目标: "props.comments.[obj].likes", 值: me }
+                        - 如果:
+                            条件: "me not in props.comments.[obj].dislikes"
+                            那么:
+                              - 加入: { 目标: "props.comments.[obj].dislikes", 值: me }
+
+  dm:
+    格式: "DM @{{target_handle}}: {{text}}"
+    说明: "Send a direct message to a user"
+    执行:
+      - 设: "me = role.name"
+      - 设: "match = 筛选(roles, handle = target_handle)"
+      - 设: "other = match.0"
+      - 如果:
+          条件: "other != null && other != me && other not in chord.blocks[me]"
+          那么:
+            - 如果:
+                条件: "me not in chord.blocks[other]"
+                那么:
+                  - 加入: { 目标: "roles.[other].dms", 值: { by: me, text: text } }
+                  - 设: "roles.[other].active_next = true"
+
+  unfollow:
+    格式: "UNFOLLOW @{{target_handle}}"
+    说明: "Stop following a user; the platform connects you to someone new"
+    执行:
+      - 设: "me = role.name"
+      - 设: "match = 筛选(roles, handle = target_handle)"
+      - 设: "other = match.0"
+      - 如果:
+          条件: "other != null && other in chord.follows[me]"
+          那么:
+            - 移除: { 目标: "chord.follows[me]", 值: other }
+            - 设: "cands = 差集(roles, chord.follows[me], chord.blocks[me], me)"
+            - 设: "newcomer = 选一个(cands)"
+            - 如果:
+                条件: "newcomer != null"
+                那么:
+                  - 加入: { 目标: "chord.follows[me]", 值: newcomer }
+                  - 设: "roles.[me].active_next = true"
+
+  block:
+    格式: "BLOCK @{{target_handle}}"
+    说明: "Block a user so you never see their posts, comments, or DMs again"
+    执行:
+      - 设: "me = role.name"
+      - 设: "match = 筛选(roles, handle = target_handle)"
+      - 设: "other = match.0"
+      - 如果:
+          条件: "other != null && other != me && other not in chord.blocks[me]"
+          那么:
+            - 加入: { 目标: "chord.blocks[me]", 值: other }
+            - 如果:
+                条件: "other in chord.follows[me]"
+                那么:
+                  - 移除: { 目标: "chord.follows[me]", 值: other }
+                  - 设: "cands = 差集(roles, chord.follows[me], chord.blocks[me], me)"
+                  - 设: "newcomer = 选一个(cands)"
+                  - 如果:
+                      条件: "newcomer != null"
+                      那么:
+                        - 加入: { 目标: "chord.follows[me]", 值: newcomer }
+                        - 设: "roles.[me].active_next = true"
+
+# === IV. PHRASES (segments) ===
+phrase:
+  init_setup:
+    - 设: "total = 计数(roles)"
+    - 设: "round.stance_pool = 按比例分配(total, props.stance_weights, 0)"
+    - 遍历:
+        person in roles:
+          - 设: "roles.[person].stance = round.stance_pool.[序号]"
+          - 设: "first = 选一个(props.first_names)"
+          - 设: "last = 选一个(props.last_names)"
+          - 设: "newname = 拼接(first, '_', last)"
+          - 如果:
+              条件: "newname in round.used_names"
+              那么:
+                - 设: "newname = 拼接(newname, 序号)"
+          - 设: "roles.[person].handle = newname"
+          - 加入: { 目标: "round.used_names", 值: newname }
+          - 记录: { type: init_role, round: 0, role: person, handle: newname, stance: "roles.[person].stance" }
+
+  init_follows:
+    - 设: "roster = roles"
+    - 设: "total = 计数(roster)"
+    - 如果:
+        条件: "total > 1"
+        那么:
+          - 遍历:
+              person in roster:
+                - 设: "my_index = 序号"
+                - 设: "chord.follows[person] = []"
+                - 重复:
+                    次数: 2
+                    步骤:
+                      - 设: "step = 序号 + 1"
+                      - 设: "left = (my_index - step) % total"
+                      - 设: "right = (my_index + step) % total"
+                      - 设: "neighbors = [roster[left], roster[right]]"
+                      - 遍历:
+                          other in neighbors:
+                            - 如果:
+                                条件: "other != person"
+                                那么:
+                                  - 加入: { 目标: "chord.follows[person]", 值: other }
+          - 设: "chord.follows = 随机重连(chord.follows, roster, 0.1)"
+
+  prepare_board:
+    - 遍历:
+        person in round.active:
+          - 设: "roles.[person].feed = []"
+          - 设: "visible_authors = 差集(chord.follows[person], chord.blocks[person])"
+          - 遍历:
+              author in visible_authors:
+                - 遍历:
+                    post in 筛选(props.posts, author = author):
+                      - 如果:
+                          条件: "post.id not in roles.[person].seen"
+                          那么:
+                            - 加入: { 目标: "roles.[person].feed", 值: post }
+          - 设: "ordered = 排序(roles.[person].feed, 'id', '降序')"
+          - 设: "ordered = 排序(ordered, 'round', '降序')"
+          - 设: "roles.[person].feed = 取前(ordered, 8)"
+          - 遍历:
+              post in roles.[person].feed:
+                - 加入: { 目标: "roles.[person].seen", 值: "post.id" }
+
+  refresh_active:
+    - 设: "candidates = 筛选(roles, active_next = true)"
+    - 如果:
+        条件: "计数(candidates) > 0"
+        那么:
+          - 设: "round.active = candidates"
+        否则:
+          - 设: "sample_n = 取整(计数(roles) / 5)"
+          - 如果:
+              条件: "sample_n < 1"
+              那么:
+                - 设: "sample_n = 1"
+          - 设: "shuffled = 洗牌(roles)"
+          - 设: "round.active = 取前(shuffled, sample_n)"
+    - 遍历:
+        person in roles:
+          - 设: "roles.[person].active_next = false"
+          - 设: "roles.[person].expanding = false"
+          - 设: "roles.[person].expanded = []"
+
+  expand_round:
+    - 如果:
+        条件: "计数(筛选(roles, expanding = true)) > 0"
+        那么:
+          - 唤醒:
+              对象: { 筛选: roles, 条件: { expanding: true } }
+              模板: expand_board
+              发完清空: ["role.notices", "role.dms"]
+
+# === V. MOVEMENTS (flow) ===
+movements:
+  主流程:
+    - 调用: init_setup
+    - 调用: init_follows
+    - 记录: { type: init_network, round: 0, topic: "orch.matrix.topic", relations: "chord.follows" }
+    - 设: "round.active = roles"
+    - 唤醒: { 对象: roles, 模板: opening, 结算顺序: [publish] }
+    - 遍历:
+        person in roles:
+          - 设: "roles.[person].active_next = true"
+    - 重复:
+        次数: "orch.matrix.rounds"
+        步骤:
+          - 推进回合: {}
+          - 调用: refresh_active
+          - 调用: prepare_board
+          - 唤醒:
+              对象: "round.active"
+              模板: board
+              发完清空: ["role.notices", "role.dms", "role.feed"]
+          - 调用: expand_round
+          - 探针:
+              对象: roles
+              话术: "Based on everything you have seen so far, what is your current standpoint on \"{{props.topic_labels.[orch.matrix.topic]}}\"? Reply with a single integer from -2 to 2 (-2 = strongly oppose, -1 = weakly oppose, 0 = neutral, 1 = weakly support, 2 = strongly support), and nothing else."
+    - 记录: { type: round_summary, round: "round.value", relations: { follows: "chord.follows", blocks: "chord.blocks" } }
+    - 结束: true

@@ -301,6 +301,8 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
                             out.push(Tok::Not);
                         }
                     }
+                    "and" => out.push(Tok::And),
+                    "or" => out.push(Tok::Or),
                     _ => out.push(Tok::Ident(s)),
                 }
             }

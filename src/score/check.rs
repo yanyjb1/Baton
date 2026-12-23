@@ -127,6 +127,11 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
                     errors.push(format!("{loc}: `探针.次数` 必须 >= 1"));
                 }
             }
+            Step::重问(s) => {
+                if s.角色.trim().is_empty() {
+                    errors.push(format!("{loc}: `重问.角色` 不能为空"));
+                }
+            }
             Step::推进回合(_) | Step::结束(_) => {}
         }
     }
@@ -140,12 +145,16 @@ fn check_template_blocks(name: &str, body: &str, errors: &mut Vec<String>) {
         let after = &rest[start + 2..];
         let Some(end) = after.find("}}") else { break };
         let tag = after[..end].trim();
-        if tag.starts_with("如果") {
+        if tag.starts_with("如果") || tag.starts_with("if") {
             stack.push("如果");
-        } else if tag.starts_with("遍历") {
+        } else if tag.starts_with("遍历") || tag.starts_with("each") {
             stack.push("遍历");
-        } else if tag == "/如果" || tag == "/遍历" {
-            let expected = &tag[1..];
+        } else if tag == "/如果" || tag == "/遍历" || tag == "/if" || tag == "/each" {
+            let expected = match tag {
+                "/if" => "如果",
+                "/each" => "遍历",
+                _ => &tag[1..],
+            };
             match stack.pop() {
                 Some(open) if open == expected => {}
                 Some(open) => errors.push(format!(

@@ -87,13 +87,13 @@ fn parse_nodes(tokens: &[Node], idx: &mut usize) -> (Vec<Node>, bool) {
         };
         let tag = tag.clone();
         *idx += 1;
-        if tag == "/如果" || tag == "/遍历" {
+        if tag == "/如果" || tag == "/遍历" || tag == "/if" || tag == "/each" {
             return (nodes, false);
         }
-        if tag == "否则" {
+        if tag == "否则" || tag == "else" {
             return (nodes, true);
         }
-        if let Some(cond) = tag.strip_prefix("如果") {
+        if let Some(cond) = tag.strip_prefix("如果").or_else(|| tag.strip_prefix("if")) {
             let (then_nodes, hit_else) = parse_nodes(tokens, idx);
             let else_nodes = if hit_else {
                 parse_nodes(tokens, idx).0
@@ -107,7 +107,7 @@ fn parse_nodes(tokens: &[Node], idx: &mut usize) -> (Vec<Node>, bool) {
             });
             continue;
         }
-        if let Some(rest) = tag.strip_prefix("遍历") {
+        if let Some(rest) = tag.strip_prefix("遍历").or_else(|| tag.strip_prefix("each")) {
             let (source, bind) = parse_each_header(rest);
             let (body, _) = parse_nodes(tokens, idx);
             nodes.push(Node::Each { source, bind, body });
