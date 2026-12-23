@@ -455,6 +455,7 @@ movement:
         - 唤醒:
             对象: "round.active"
             模板: board
+            结算顺序: [publish, comment, reply, like, dislike, dm, view, unfollow, block]
             发完清空: ["role.notices", "role.dms", "role.feed"]
         - 调用: expand_round
         - 探针:

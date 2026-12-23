@@ -121,6 +121,8 @@ pub(crate) fn apply_wake_replies(
         .iter()
         .filter(|name| score.actions.get(*name).is_some_and(|spec| spec.必填))
         .collect();
+    // Phase 1: record latest replies, parse all roles, and collect diagnostics.
+    let mut parsed_by_role = Vec::with_capacity(pending.roles.len());
     for role_name in &pending.roles {
         let Some(reply_text) = replies.get(role_name) else {
             if !required.is_empty() {
@@ -143,15 +145,19 @@ pub(crate) fn apply_wake_replies(
         if !missing.is_empty() {
             missing_required_log.push(json!({ "role": role_name, "missing": missing }));
         }
-        for act_name in &pending.action_order {
+        parsed_by_role.push((role_name, matched));
+    }
+    // Phase 2: settle batch-by-batch per action type across all roles in wake order.
+    for act_name in &pending.action_order {
+        for (role_name, matched) in &parsed_by_role {
             if let Some(instances) = matched.get(act_name) {
                 for inst in instances {
                     emit_log(
                         out,
-                        json!({"type": "action", "round": cp.round, "actor": role_name, "kind": act_name, "slots": inst.slots}),
+                        json!({"type": "action", "round": cp.round, "actor": *role_name, "kind": act_name, "slots": inst.slots}),
                     )?;
                     let mut scope = BTreeMap::new();
-                    scope.insert("role".into(), json!(role_name));
+                    scope.insert("role".into(), json!(*role_name));
                     for (k, v) in &inst.slots {
                         scope.insert(k.clone(), json!(v));
                     }
