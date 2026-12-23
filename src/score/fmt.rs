@@ -140,14 +140,14 @@ fn top_level_key(line: &str) -> Option<&str> {
 
 fn classify_key(key: &str) -> (usize, usize) {
     match key {
-        "role" | "voice" => (0, 0),
-        "round" | "bar" => (0, 1),
-        "关系" | "chord" => (0, 2),
-        "物" | "props" => (0, 3),
-        "模板" | "sheet" => (1, 0),
-        "动作" | "cue" => (1, 1),
-        "乐段" | "phrase" => (1, 2),
-        "流程" | "movements" => (2, 0),
+        "角色" | "role" | "voice" => (0, 0),
+        "回合" | "round" | "bar" => (0, 1),
+        "关系" | "relation" | "chord" => (0, 2),
+        "物" | "object" | "props" => (0, 3),
+        "模板" | "template" | "sheet" => (1, 0),
+        "动作" | "action" | "cue" => (1, 1),
+        "乐段" | "segment" | "phrase" => (1, 2),
+        "流程" | "flow" | "movements" => (2, 0),
         _ => (3, 0),
     }
 }

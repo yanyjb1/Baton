@@ -40,6 +40,11 @@ pub fn parse_segments(cp: &Checkpoint, path: &str, scope: &Scope) -> Vec<String>
                 let resolved = match scope.get(k) {
                     Some(Value::String(s)) => s.clone(),
                     Some(Value::Number(n)) => n.to_string(),
+                    _ if k == "self" => scope
+                        .get("role")
+                        .and_then(Value::as_str)
+                        .unwrap_or(k)
+                        .to_string(),
                     _ if k.contains('.') => match read_path(cp, k, scope) {
                         Value::String(s) => s,
                         Value::Number(n) => n.to_string(),
@@ -80,6 +85,9 @@ pub fn read_path(cp: &Checkpoint, path: &str, scope: &Scope) -> Value {
             }
         }
         "role" | "voice" | "self" => {
+            if first == "self" && rest.is_empty() {
+                return scope.get("role").cloned().unwrap_or(Value::Null);
+            }
             let name = scope.get("role").and_then(Value::as_str);
             match name.and_then(|n| cp.roles.get(n)) {
                 Some(v) => descend_ref(v, rest),
@@ -261,6 +269,59 @@ fn set_nested(root: &mut Value, segs: &[String], value: Value) {
         .insert(segs[segs.len() - 1].clone(), value);
 }
 
+// Resolve a data-position value (`记录`, `新建.字段`, `加入.值`, `移除.值`, `设.值`):
+// only `{{...}}` is evaluated; bare or quoted strings without braces are always literals.
+pub fn resolve_data_value(cp: &Checkpoint, v: &Value, scope: &Scope) -> Value {
+    match v {
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if let Some(inner) = trimmed
+                .strip_prefix("{{")
+                .and_then(|r| r.strip_suffix("}}"))
+            {
+                if !inner.contains("{{") && !inner.contains("}}") {
+                    let expr = inner.trim();
+                    if let Some(val) = eval_call(cp, expr, scope) {
+                        return val;
+                    }
+                    return read_path(cp, expr, scope);
+                }
+            }
+            if !s.contains("{{") {
+                return v.clone();
+            }
+            let mut out = String::with_capacity(s.len());
+            let mut rest = s.as_str();
+            while let Some(start) = rest.find("{{") {
+                out.push_str(&rest[..start]);
+                let after = &rest[start + 2..];
+                let Some(end) = after.find("}}") else {
+                    out.push_str(&rest[start..]);
+                    return Value::String(out);
+                };
+                let expr = after[..end].trim();
+                let val = eval_call(cp, expr, scope).unwrap_or_else(|| read_path(cp, expr, scope));
+                out.push_str(&crate::exec::parse::value_to_display(&val));
+                rest = &after[end + 2..];
+            }
+            out.push_str(rest);
+            Value::String(out)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|x| resolve_data_value(cp, x, scope))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, x)| (k.clone(), resolve_data_value(cp, x, scope)))
+                .collect(),
+        ),
+        _ => v.clone(),
+    }
+}
+
 // Resolve a literal that may be a function call, path/local reference, array, or object.
 pub fn resolve_value(cp: &Checkpoint, v: &Value, scope: &Scope) -> Value {
     match v {
@@ -272,6 +333,7 @@ pub fn resolve_value(cp: &Checkpoint, v: &Value, scope: &Scope) -> Value {
             if trimmed.contains('.')
                 || trimmed.contains('[')
                 || trimmed == "roles"
+                || trimmed == "self"
                 || scope.contains_key(trimmed)
             {
                 let resolved = read_path(cp, trimmed, scope);
@@ -307,6 +369,14 @@ pub fn eval_call(cp: &Checkpoint, text: &str, scope: &Scope) -> Option<Value> {
     let raw_args = split_args(inner);
     if func == "筛选" || func == "filter" {
         return Some(eval_filter(cp, &raw_args, scope));
+    }
+    if func == "查找" || func == "find" {
+        return Some(
+            eval_filter(cp, &raw_args, scope)
+                .as_array()
+                .and_then(|a| a.first().cloned())
+                .unwrap_or(Value::Null),
+        );
     }
     let args: Vec<Value> = raw_args
         .iter()

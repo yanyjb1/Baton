@@ -7,7 +7,8 @@ use crate::exec::expr::{eval_expr_str, eval_expr_str_mut, truthy};
 use crate::score::schema::{Cond, NewRecordStep, Score, Step};
 use crate::state::checkpoint::Checkpoint;
 use crate::state::paths::{
-    as_num, parse_segments, read_path, resolve_source, resolve_value, write_path, Scope,
+    as_num, parse_segments, read_path, resolve_data_value, resolve_source, resolve_value,
+    write_path, Scope,
 };
 
 // One actual edge addition or removal emitted to events.jsonl without entering checkpoint state.
@@ -33,7 +34,7 @@ pub fn exec_mut_step(
             } else {
                 s.值
                     .as_ref()
-                    .map(|v| resolve_value(cp, v, scope))
+                    .map(|v| resolve_data_value(cp, v, scope))
                     .unwrap_or(Value::Null)
             };
             if is_rel_path(&s.目标) {
@@ -54,7 +55,7 @@ pub fn exec_mut_step(
             write_path(cp, &s.目标, val, scope);
         }
         Step::加入(s) => {
-            let item = resolve_value(cp, &s.值, scope);
+            let item = resolve_data_value(cp, &s.值, scope);
             let mut arr = read_path(cp, &s.目标, scope)
                 .as_array()
                 .cloned()
@@ -89,7 +90,7 @@ pub fn exec_mut_step(
                 }
                 arr = kept;
             } else if let Some(target_v) = &s.值 {
-                let rm = resolve_value(cp, target_v, scope);
+                let rm = resolve_data_value(cp, target_v, scope);
                 let mut kept = Vec::new();
                 for item in arr {
                     if item == rm {
@@ -138,7 +139,7 @@ fn create_record(cp: &mut Checkpoint, s: &NewRecordStep, scope: &mut Scope) {
     let mut record = serde_json::Map::new();
     record.insert("id".into(), json!(id));
     for (k, v) in &s.字段 {
-        record.insert(k.clone(), resolve_value(cp, v, scope));
+        record.insert(k.clone(), resolve_data_value(cp, v, scope));
     }
     let collection = cp
         .objects

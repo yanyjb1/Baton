@@ -179,13 +179,14 @@ fn resolve_token(
     scope: &Scope,
     depth: usize,
 ) -> String {
-    // Preserve `{{动作.*}}` / `{{cue.*}}` placeholders so `expand_action_menus` runs after variable substitution.
-    if key.starts_with("动作.") || key.starts_with("cue.") {
+    // Preserve `{{动作.*}}` / `{{action.*}}` / `{{cue.*}}` placeholders so `expand_action_menus` runs after variable substitution.
+    if key.starts_with("动作.") || key.starts_with("action.") || key.starts_with("cue.") {
         return format!("{{{{{key}}}}}");
     }
-    // Expand `{{模板.<name>(arg1, arg2, ...)}}` or `{{sheet.<name>(...)}}` sub-templates cleanly.
+    // Expand `{{模板.<name>(arg1, arg2, ...)}}` / `{{template.*}}` / `{{sheet.*}}` sub-templates cleanly.
     if let Some(rest) = key
         .strip_prefix("模板.")
+        .or_else(|| key.strip_prefix("template."))
         .or_else(|| key.strip_prefix("sheet."))
     {
         if let Some(rendered) = eval_template_call(templates, cp, rest, scope, depth) {

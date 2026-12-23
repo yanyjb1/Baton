@@ -285,7 +285,7 @@ fn collect_calls(steps: &[Step]) -> Vec<String> {
     out
 }
 
-// Extract all action names from `{{动作.NAME}}` or `{{cue.NAME}}` placeholders inside a template.
+// Extract all action names from `{{动作.NAME}}`, `{{action.NAME}}`, or `{{cue.NAME}}` placeholders inside a template.
 pub fn extract_action_refs(template: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = template;
@@ -295,6 +295,7 @@ pub fn extract_action_refs(template: &str) -> Vec<String> {
         let tag = after[..end].trim();
         if let Some(name) = tag
             .strip_prefix("动作.")
+            .or_else(|| tag.strip_prefix("action."))
             .or_else(|| tag.strip_prefix("cue."))
         {
             let name = name.trim();

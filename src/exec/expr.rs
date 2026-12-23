@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 pub use crate::exec::expr_parse::{parse_expr, split_assign, BinOp, CallArg, Expr, UnaryOp};
 use crate::exec::ops::{call_builtin, num_json, Rng};
 use crate::state::checkpoint::Checkpoint;
-use crate::state::paths::{as_num, read_path, resolve_value, Scope};
+use crate::state::paths::{as_num, read_path, Scope};
 
 // Evaluate a read-only expression string (conditions, templates); RNG stays untouched.
 pub fn eval_expr_str(cp: &Checkpoint, input: &str, scope: &Scope) -> Value {
@@ -161,8 +161,14 @@ fn eval_call_expr(
             CallArg::Named { value, .. } => !eval_expr(cp, value, scope, rng).is_null(),
         }));
     }
-    if name == "筛选" {
+    if name == "筛选" || name == "filter" {
         return eval_filter_args(cp, args, scope, rng);
+    }
+    if name == "查找" || name == "find" {
+        return eval_filter_args(cp, args, scope, rng)
+            .as_array()
+            .and_then(|a| a.first().cloned())
+            .unwrap_or(Value::Null);
     }
     let vals: Vec<Value> = args
         .iter()
@@ -183,7 +189,14 @@ fn eval_filter_args(cp: &Checkpoint, args: &[CallArg], scope: &Scope, rng: &mut 
     for a in args.iter().skip(1) {
         if let CallArg::Named { key, value } = a {
             let v = match value {
-                Expr::Path(p) => resolve_value(cp, &Value::String(p.clone()), scope),
+                Expr::Path(p) => {
+                    let resolved = read_path(cp, p, scope);
+                    if resolved.is_null() {
+                        Value::String(p.clone())
+                    } else {
+                        resolved
+                    }
+                }
                 other => eval_expr(cp, other, scope, rng),
             };
             conds.insert(key.clone(), v);

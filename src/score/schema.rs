@@ -6,10 +6,10 @@ use serde_json::Value;
 // Top-level `.score.yml` specification with three reviewable layers: static data, functions, and flow.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Score {
-    #[serde(default, alias = "voice")]
+    #[serde(default, alias = "角色", alias = "voice")]
     pub role: BTreeMap<String, Value>,
 
-    #[serde(default, alias = "bar")]
+    #[serde(default, alias = "回合", alias = "bar")]
     pub round: BTreeMap<String, Value>,
 
     #[serde(default, rename = "关系", alias = "relation", alias = "chord")]
@@ -152,7 +152,7 @@ impl<'de> Deserialize<'de> for Step {
             "唤醒" | "wake" => Ok(Step::唤醒(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "探针" | "listen" => Ok(Step::探针(
+            "探针" | "probe" | "listen" => Ok(Step::探针(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
             "推进回合" | "advance" | "next_bar" => Ok(Step::推进回合(

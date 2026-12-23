@@ -17,42 +17,43 @@ struct PluginFile {
 
 #[derive(Debug, Default, Deserialize)]
 struct PluginPatch {
-    #[serde(default, alias = "voice")]
+    #[serde(default, alias = "角色", alias = "voice")]
     role: BTreeMap<String, Value>,
-    #[serde(default, alias = "bar")]
+    #[serde(default, alias = "回合", alias = "bar")]
     round: BTreeMap<String, Value>,
-    #[serde(default, rename = "关系", alias = "chord")]
+    #[serde(default, rename = "关系", alias = "relation", alias = "chord")]
     relations: BTreeMap<String, Value>,
-    #[serde(default, rename = "物", alias = "props")]
+    #[serde(default, rename = "物", alias = "object", alias = "props")]
     objects: BTreeMap<String, Value>,
-    #[serde(default, rename = "模板", alias = "sheet")]
+    #[serde(default, rename = "模板", alias = "template", alias = "sheet")]
     templates: BTreeMap<String, TemplatePatch>,
-    #[serde(default, rename = "动作", alias = "cue")]
+    #[serde(default, rename = "动作", alias = "action", alias = "cue")]
     actions: BTreeMap<String, ActionPatch>,
-    #[serde(default, rename = "乐段", alias = "phrase")]
+    #[serde(default, rename = "乐段", alias = "segment", alias = "phrase")]
     segments: BTreeMap<String, Vec<Step>>,
-    #[serde(default, rename = "流程", alias = "movements")]
+    #[serde(default, rename = "流程", alias = "flow", alias = "movements")]
     flows: BTreeMap<String, Vec<Step>>,
 }
 
 #[derive(Debug, Deserialize)]
 struct TemplatePatch {
-    #[serde(default)]
+    #[serde(default, alias = "params")]
     参数: Vec<String>,
+    #[serde(alias = "body")]
     正文: String,
 }
 
 #[derive(Debug, Deserialize)]
 struct ActionPatch {
-    #[serde(default)]
+    #[serde(default, alias = "format")]
     格式: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "description")]
     说明: String,
-    #[serde(default, rename = "别名")]
+    #[serde(default, rename = "别名", alias = "aliases")]
     aliases: Vec<String>,
-    #[serde(default)]
+    #[serde(default, alias = "required")]
     必填: bool,
-    #[serde(default)]
+    #[serde(default, alias = "execute")]
     执行: Vec<Step>,
 }
 

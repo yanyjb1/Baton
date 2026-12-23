@@ -17,7 +17,9 @@ use crate::score::schema::{Score, Step};
 use crate::state::checkpoint::{
     init_checkpoint, Checkpoint, Frame, LoopState, PendingRetry, PendingWake,
 };
-use crate::state::paths::{as_num, read_path, resolve_source, resolve_value, write_path};
+use crate::state::paths::{
+    as_num, read_path, resolve_data_value, resolve_source, resolve_value, write_path,
+};
 
 #[derive(Debug, Deserialize)]
 struct InboundEvent {
@@ -104,15 +106,14 @@ pub fn run_stdio(score: &Score) -> Result<()> {
 }
 
 // Apply a wake's replies: parse each role's actions in declared order, settle, and log missing required actions.
-fn handle_wake_result(
+pub(crate) fn apply_wake_replies(
     score: &Score,
     blocks: &BlockTable,
     cp: &mut Checkpoint,
     pending: &PendingWake,
-    result: Option<&Value>,
+    replies: &BTreeMap<String, String>,
     out: &mut impl Write,
 ) -> Result<()> {
-    let replies = read_wake_replies(result)?;
     let mut unmatched_log = Vec::new();
     let mut missing_required_log = Vec::new();
     let required: Vec<&String> = pending
@@ -183,16 +184,27 @@ fn handle_wake_result(
     Ok(())
 }
 
-// Settle one re-asked role's fresh reply through the same action pipeline as a wake.
-fn handle_retry_result(
+fn handle_wake_result(
     score: &Score,
     blocks: &BlockTable,
     cp: &mut Checkpoint,
-    pending: &PendingRetry,
+    pending: &PendingWake,
     result: Option<&Value>,
     out: &mut impl Write,
 ) -> Result<()> {
     let replies = read_wake_replies(result)?;
+    apply_wake_replies(score, blocks, cp, pending, &replies, out)
+}
+
+// Settle one re-asked role's fresh reply through the same action pipeline as a wake.
+pub(crate) fn apply_retry_reply(
+    score: &Score,
+    blocks: &BlockTable,
+    cp: &mut Checkpoint,
+    pending: &PendingRetry,
+    replies: &BTreeMap<String, String>,
+    out: &mut impl Write,
+) -> Result<()> {
     let role_name = pending.role.as_str();
     let Some(reply_text) = replies.get(&pending.role) else {
         return Ok(());
@@ -251,6 +263,18 @@ fn handle_retry_result(
     Ok(())
 }
 
+fn handle_retry_result(
+    score: &Score,
+    blocks: &BlockTable,
+    cp: &mut Checkpoint,
+    pending: &PendingRetry,
+    result: Option<&Value>,
+    out: &mut impl Write,
+) -> Result<()> {
+    let replies = read_wake_replies(result)?;
+    apply_retry_reply(score, blocks, cp, pending, &replies, out)
+}
+
 // Read wake replies by (offset, len) without inlining the whole file.
 fn read_wake_replies(result: Option<&Value>) -> Result<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
@@ -289,7 +313,7 @@ fn read_wake_replies(result: Option<&Value>) -> Result<BTreeMap<String, String>>
 }
 
 // Drive the pc_stack until a suspension point (wake / probe / next_round / stop).
-fn advance(
+pub(crate) fn advance(
     score: &Score,
     blocks: &BlockTable,
     cp: &mut Checkpoint,
@@ -379,7 +403,7 @@ fn advance(
                 push_frame(cp, &format!("seg:{seg}"), scope);
             }
             Step::记录(data) => {
-                let rendered = resolve_value(cp, data, &scope);
+                let rendered = resolve_data_value(cp, data, &scope);
                 emit_log(out, rendered)?;
                 cp.pc_stack[top_idx].step_idx += 1;
             }
@@ -600,6 +624,7 @@ fn expand_action_menus(score: &Score, body: &str) -> String {
             let tag = after[..end].trim();
             if let Some(name) = tag
                 .strip_prefix("动作.")
+                .or_else(|| tag.strip_prefix("action."))
                 .or_else(|| tag.strip_prefix("cue."))
             {
                 if let Some(spec) = score.actions.get(name.trim()) {
