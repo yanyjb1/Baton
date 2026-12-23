@@ -153,6 +153,7 @@ fn run() -> Result<ExitCode> {
     }
 
     let mut score = Score::from_yaml_str(&text).with_context(|| format!("parsing `{}`", cli.path))?;
+    score::import::apply_imports(&mut score, Path::new(&cli.path))?;
     if !cli.enabled.is_empty() {
         score::plugin::apply_plugins(&mut score, Path::new(&cli.path), &cli.enabled)?;
     }

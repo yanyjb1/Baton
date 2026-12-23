@@ -6,6 +6,9 @@ use serde_json::Value;
 // Top-level `.score.yml` specification with three reviewable layers: static data, functions, and flow.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Score {
+    #[serde(default, rename = "引入", alias = "import", alias = "excerpt")]
+    pub imports: Vec<String>,
+
     #[serde(default, alias = "角色", alias = "voice")]
     pub role: BTreeMap<String, Value>,
 
@@ -27,7 +30,7 @@ pub struct Score {
     #[serde(default, rename = "流程", alias = "flow", alias = "phrase")]
     pub segments: BTreeMap<String, Vec<Step>>,
 
-    #[serde(rename = "大纲", alias = "outline", alias = "movement")]
+    #[serde(default, rename = "大纲", alias = "outline", alias = "movement")]
     pub outline: Vec<Step>,
 }
 

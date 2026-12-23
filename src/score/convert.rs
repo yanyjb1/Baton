@@ -39,6 +39,7 @@ impl Entry {
 }
 
 const TOP_KEYS: &[Entry] = &[
+    Entry { zh: "引入", en: "import", score: "excerpt" },
     Entry { zh: "角色", en: "role", score: "voice" },
     Entry { zh: "回合", en: "round", score: "bar" },
     Entry { zh: "关系", en: "relation", score: "chord" },
