@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::exec::flow::block::BlockTable;
-use crate::lang::core::eval::{eval_expr_str, eval_expr_str_mut, truthy};
+use crate::lang::core::eval::{eval_expr_str_checked, eval_expr_str_mut_checked, truthy};
 use crate::score::schema::{Cond, NewRecordStep, Score, Step};
 use crate::state::checkpoint::Checkpoint;
 use crate::lang::operator::builtin::as_num;
@@ -27,11 +27,11 @@ pub fn exec_mut_step(
     step: &Step,
     scope: &mut Scope,
     rel_log: &mut Vec<RelationDelta>,
-) {
+) -> Result<(), String> {
     match step {
         Step::设(s) => {
             let val = if let Some(expr) = &s.算 {
-                eval_expr_str_mut(cp, expr, scope)
+                eval_expr_str_mut_checked(cp, expr, scope)?
             } else {
                 s.值
                     .as_ref()
@@ -83,7 +83,7 @@ pub fn exec_mut_step(
                 for item in arr {
                     let mut sub = scope.clone();
                     sub.insert("项".into(), item.clone());
-                    if eval_cond(cp, cond, &sub) {
+                    if eval_cond(cp, cond, &sub)? {
                         removed.push(item);
                     } else {
                         kept.push(item);
@@ -112,6 +112,7 @@ pub fn exec_mut_step(
         Step::新建(s) => create_record(cp, s, scope),
         _ => {}
     }
+    Ok(())
 }
 
 // Mint an id `<prefix><n>`, insert the record into `物.<集合>`, and optionally bind the id to a local.
@@ -253,12 +254,12 @@ pub fn exec_inline_block(
     block_id: &str,
     scope: &mut Scope,
     rel_log: &mut Vec<RelationDelta>,
-) {
+) -> Result<(), String> {
     let steps = blocks.get(block_id);
     for (i, step) in steps.iter().enumerate() {
         match step {
             Step::如果(s) => {
-                if eval_cond(cp, &s.条件, scope) {
+                if eval_cond(cp, &s.条件, scope)? {
                     exec_inline_block(
                         score,
                         blocks,
@@ -266,7 +267,7 @@ pub fn exec_inline_block(
                         &format!("{block_id}.{i}.then"),
                         scope,
                         rel_log,
-                    );
+                    )?;
                 } else if !s.否则.is_empty() {
                     exec_inline_block(
                         score,
@@ -275,7 +276,7 @@ pub fn exec_inline_block(
                         &format!("{block_id}.{i}.else"),
                         scope,
                         rel_log,
-                    );
+                    )?;
                 }
             }
             Step::重复(s) => {
@@ -291,7 +292,7 @@ pub fn exec_inline_block(
                         &format!("{block_id}.{i}.body"),
                         scope,
                         rel_log,
-                    );
+                    )?;
                 }
             }
             Step::遍历(s) => {
@@ -307,25 +308,28 @@ pub fn exec_inline_block(
                         &format!("{block_id}.{i}.body"),
                         scope,
                         rel_log,
-                    );
+                    )?;
                 }
             }
             Step::调用(seg) => {
-                exec_inline_block(score, blocks, cp, &format!("seg:{seg}"), scope, rel_log);
+                exec_inline_block(score, blocks, cp, &format!("seg:{seg}"), scope, rel_log)?;
             }
-            other => exec_mut_step(cp, other, scope, rel_log),
+            other => exec_mut_step(cp, other, scope, rel_log)?,
         }
     }
+    Ok(())
 }
 
 // Evaluate a step-level `Cond`: probability check (advances RNG) or expression string.
-pub fn eval_cond(cp: &mut Checkpoint, cond: &Cond, scope: &Scope) -> bool {
+pub fn eval_cond(cp: &mut Checkpoint, cond: &Cond, scope: &Scope) -> Result<bool, String> {
     match cond {
         Cond::Prob { 概率 } => {
-            let p = resolve_value(cp, 概率, scope).as_f64().unwrap_or(0.0);
-            cp.rng.chance(p)
+            let p = resolve_value(cp, 概率, scope)
+                .as_f64()
+                .ok_or_else(|| "概率条件需要数字".to_string())?;
+            Ok(cp.rng.chance(p))
         }
-        Cond::Expr(expr) => truthy(&eval_expr_str(cp, expr, scope)),
+        Cond::Expr(expr) => Ok(truthy(&eval_expr_str_checked(cp, expr, scope)?)),
     }
 }
 

@@ -25,9 +25,15 @@ pub fn parse_segments(cp: &Checkpoint, path: &str, scope: &Scope) -> Vec<String>
                     segs.push(std::mem::take(&mut buf));
                 }
                 let mut key = String::new();
+                let mut depth = 1i32;
                 for inner in chars.by_ref() {
-                    if inner == ']' {
-                        break;
+                    if inner == '[' {
+                        depth += 1;
+                    } else if inner == ']' {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
                     }
                     key.push(inner);
                 }
@@ -40,6 +46,13 @@ pub fn parse_segments(cp: &Checkpoint, path: &str, scope: &Scope) -> Vec<String>
                         .and_then(Value::as_str)
                         .unwrap_or(k)
                         .to_string(),
+                    _ if k.contains(|c: char| {
+                        matches!(c, '+' | '-' | '*' | '/' | '%' | '(' | ')' | ' ')
+                    }) => match crate::lang::core::eval::eval_expr_str(cp, k, scope) {
+                        Value::String(s) => s,
+                        Value::Number(n) => n.to_string(),
+                        _ => k.to_string(),
+                    },
                     _ if k.contains('.') => match read_path(cp, k, scope) {
                         Value::String(s) => s,
                         Value::Number(n) => n.to_string(),

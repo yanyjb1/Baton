@@ -131,13 +131,15 @@ pub(crate) fn advance(
         match &steps[step_idx] {
             step @ (Step::设(_) | Step::加入(_) | Step::移除(_) | Step::新建(_)) => {
                 let mut rel_log = Vec::new();
-                exec_mut_step(cp, step, &mut scope, &mut rel_log);
+                exec_mut_step(cp, step, &mut scope, &mut rel_log)
+                    .map_err(|e| anyhow::anyhow!("{block_id}[{step_idx}]: {e}"))?;
                 emit_rel_deltas(out, cp.round, rel_log)?;
                 cp.pc_stack[top_idx].locals = scope;
                 cp.pc_stack[top_idx].step_idx += 1;
             }
             Step::如果(s) => {
-                let cond_ok = eval_cond(cp, &s.条件, &scope);
+                let cond_ok = eval_cond(cp, &s.条件, &scope)
+                    .map_err(|e| anyhow::anyhow!("{block_id}[{step_idx}]: {e}"))?;
                 cp.pc_stack[top_idx].step_idx += 1;
                 if cond_ok {
                     push_frame(cp, &format!("{block_id}.{step_idx}.then"), scope);

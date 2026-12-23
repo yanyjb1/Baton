@@ -73,7 +73,7 @@ pub(crate) fn apply_retry_reply(
                 let mut scope = BTreeMap::new();
                 scope.insert("role".into(), json!(role_name));
                 for (k, v) in &inst.slots {
-                    scope.insert(k.clone(), json!(v));
+                    scope.insert(k.clone(), v.clone());
                 }
                 let mut rel_log = Vec::new();
                 exec_inline_block(
@@ -83,7 +83,8 @@ pub(crate) fn apply_retry_reply(
                     &format!("act:{act_name}"),
                     &mut scope,
                     &mut rel_log,
-                );
+                )
+                .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
                 emit_rel_deltas(out, cp.round, rel_log)?;
             }
         }
@@ -214,7 +215,7 @@ pub(crate) fn apply_wake_replies(
                     let mut scope = BTreeMap::new();
                     scope.insert("role".into(), json!(*role_name));
                     for (k, v) in &inst.slots {
-                        scope.insert(k.clone(), json!(v));
+                        scope.insert(k.clone(), v.clone());
                     }
                     let mut rel_log = Vec::new();
                     exec_inline_block(
@@ -224,7 +225,8 @@ pub(crate) fn apply_wake_replies(
                         &format!("act:{act_name}"),
                         &mut scope,
                         &mut rel_log,
-                    );
+                    )
+                    .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
                     emit_rel_deltas(out, cp.round, rel_log)?;
                 }
             }

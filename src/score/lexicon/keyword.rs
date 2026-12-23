@@ -59,6 +59,7 @@ const fn rng_kw(zh: &'static str, en: &'static str, score: &'static str, desc: &
 // Top-level sections of a `.score.yml`.
 pub const TOP_KEYS: &[Keyword] = &[
     kw("引入", "import", "excerpt", "引入其它谱面文件"),
+    kw("参数", "params", "params", "外部传入参数默认值（来自 orch matrix）"),
     kw("角色", "role", "voice", "角色静态属性模板"),
     kw("回合", "round", "bar", "回合级变量初值"),
     kw("关系", "relation", "chord", "有向关系图声明"),
@@ -139,6 +140,10 @@ pub const OPERATORS: &[Keyword] = &[
     kw("取整", "floor", "floor", "向下取整"),
     rng_kw("按比例分配", "allocate", "allocate", "按权重随机分配名额"),
     kw("拼接", "concat|join", "concat|join", "拼接为字符串"),
+    kw("缺省", "default", "default", "值为 null 时回退到缺省值"),
+    kw("转整数", "to_int", "to_int", "显式解析为整数，失败返回 null"),
+    kw("转小数", "to_float", "to_float", "显式解析为小数，失败返回 null"),
+    kw("转布尔", "to_bool", "to_bool", "显式解析为布尔，失败返回 null"),
 ];
 
 // Relationship-graph operators.

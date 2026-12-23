@@ -143,6 +143,55 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             }
             Value::String(out)
         }
+        "缺省" | "default" => match args.first() {
+            Some(v) if !v.is_null() => v.clone(),
+            _ => args.get(1).cloned().unwrap_or(Value::Null),
+        },
+        "转整数" | "to_int" => match args.first() {
+            Some(Value::Number(n)) => {
+                if let Some(i) = n.as_i64() {
+                    json!(i)
+                } else if let Some(f) = n.as_f64() {
+                    if f.is_finite() && f.fract() == 0.0 && f >= i64::MIN as f64 && f <= i64::MAX as f64 {
+                        json!(f as i64)
+                    } else {
+                        Value::Null
+                    }
+                } else {
+                    Value::Null
+                }
+            }
+            Some(Value::String(s)) => s
+                .trim()
+                .parse::<i64>()
+                .map(|i| json!(i))
+                .unwrap_or(Value::Null),
+            _ => Value::Null,
+        },
+        "转小数" | "to_float" => match args.first() {
+            Some(Value::Number(n)) => n
+                .as_f64()
+                .filter(|f| f.is_finite())
+                .map(|f| json!(f))
+                .unwrap_or(Value::Null),
+            Some(Value::String(s)) => s
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|f| f.is_finite())
+                .map(|f| json!(f))
+                .unwrap_or(Value::Null),
+            _ => Value::Null,
+        },
+        "转布尔" | "to_bool" => match args.first() {
+            Some(Value::Bool(b)) => json!(b),
+            Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+                "true" | "是" | "1" => json!(true),
+                "false" | "否" | "0" => json!(false),
+                _ => Value::Null,
+            },
+            _ => Value::Null,
+        },
         other => crate::lang::operator::graph::call_graph_op(other, args, rng).unwrap_or(Value::Null),
     }
 }
@@ -231,7 +280,6 @@ pub fn num_json(v: f64) -> Value {
 
 pub(crate) fn as_num(v: &Value) -> Option<f64> {
     v.as_f64()
-        .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
 }
 
 // Format a JSON value cleanly for prompt templates.

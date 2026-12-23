@@ -11,11 +11,14 @@ pub struct CliArgs {
     pub path: String,
     pub enabled: Vec<String>,
     pub fmt_to: Option<Style>,
+    pub show_types: bool,
+    pub force: bool,
     pub rehearsal: RehearsalOpts,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub enum Command {
+    Init,
     Check,
     Play,
     Fmt,
@@ -28,17 +31,18 @@ pub enum Command {
 pub fn parse(argv: &[String]) -> Result<CliArgs> {
     if argv.len() < 2 {
         bail!(
-            "usage:\n  baton check <file.score.yml> [--enable <plugin>]...\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--roles N] [--rounds N] [--seed N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]"
+            "usage:\n  baton init <file.orch.yml|file.orchestrator.yml> [--force]\n  baton check <file.score.yml> [--enable <plugin>]... [--types]\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--roles N] [--rounds N] [--seed N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]"
         );
     }
     let command = match argv[1].as_str() {
+        "init" => Command::Init,
         "check" => Command::Check,
         "play" => Command::Play,
         "fmt" => Command::Fmt,
         "rehearsal" => Command::Rehearsal,
         "explain" => Command::Explain,
         other => bail!(
-            "unknown subcommand `{other}` (expected `check`, `play`, `fmt`, `rehearsal`, or `explain`)"
+            "unknown subcommand `{other}` (expected `init`, `check`, `play`, `fmt`, `rehearsal`, or `explain`)"
         ),
     };
     // `explain` writes to the cwd and takes no score path; every other command needs one.
@@ -125,6 +129,14 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
             }
             "--verbose" => {
                 args.rehearsal.verbose = true;
+                i += 1;
+            }
+            "--types" => {
+                args.show_types = true;
+                i += 1;
+            }
+            "--force" => {
+                args.force = true;
                 i += 1;
             }
             other => bail!("unknown argument `{other}`"),

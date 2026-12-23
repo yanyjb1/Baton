@@ -42,6 +42,9 @@ pub fn check_score(score: &Score) -> Vec<String> {
 
     check_steps("大纲", &score.outline, score, &mut errors);
 
+    let report = crate::score::types::typecheck_score(score);
+    errors.extend(report.errors);
+
     errors
 }
 

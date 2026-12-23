@@ -11,6 +11,9 @@ pub struct Score {
     #[serde(default, rename = "引入", alias = "import", alias = "excerpt")]
     pub imports: Vec<String>,
 
+    #[serde(default, rename = "参数", alias = "params")]
+    pub params: BTreeMap<String, Value>,
+
     #[serde(default, alias = "角色", alias = "voice")]
     pub role: BTreeMap<String, Value>,
 

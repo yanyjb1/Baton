@@ -31,6 +31,7 @@ fn apply_imports_inner(
     let base_dir = current_path.parent().unwrap_or_else(|| Path::new("."));
     let mut merged = Score {
         imports: Vec::new(),
+        params: BTreeMap::new(),
         role: BTreeMap::new(),
         round: BTreeMap::new(),
         relations: BTreeMap::new(),
@@ -83,6 +84,7 @@ fn normalize_path(path: &Path) -> PathBuf {
 
 // Overlay `higher` onto `lower`, with `higher` winning on key conflicts.
 fn merge_score(lower: &mut Score, higher: Score) {
+    lower.params.extend(higher.params);
     lower.role.extend(higher.role);
     lower.round.extend(higher.round);
     lower.relations.extend(higher.relations);

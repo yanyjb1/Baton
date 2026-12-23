@@ -141,10 +141,11 @@ fn top_level_key(line: &str) -> Option<&str> {
 fn classify_key(key: &str) -> (usize, usize) {
     match key {
         "引入" | "import" | "excerpt" => (0, 0),
-        "角色" | "role" | "voice" => (0, 1),
-        "回合" | "round" | "bar" => (0, 2),
-        "关系" | "relation" | "chord" => (0, 3),
-        "物" | "object" | "props" => (0, 4),
+        "参数" | "params" => (0, 1),
+        "角色" | "role" | "voice" => (0, 2),
+        "回合" | "round" | "bar" => (0, 3),
+        "关系" | "relation" | "chord" => (0, 4),
+        "物" | "object" | "props" => (0, 5),
         "模板" | "template" | "sheet" => (1, 0),
         "动作" | "action" | "cue" => (1, 1),
         "流程" | "flow" | "phrase" => (1, 2),
