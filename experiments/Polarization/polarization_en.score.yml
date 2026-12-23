@@ -100,7 +100,7 @@ sheet:
       {{/遍历}}
       {{/如果}}
 
-      You currently follow: {{chord.follows[self]}}.{{如果 计数(chord.blocks[self]) > 0}} You have blocked: {{chord.blocks[self]}}.{{/如果}}
+      You currently follow: {{遍历 f in chord.follows[self]}}@{{roles.[f].username}} {{/遍历}}.{{如果 计数(chord.blocks[self]) > 0}} You have blocked: {{遍历 b in chord.blocks[self]}}@{{roles.[b].username}} {{/遍历}}.{{/如果}}
       What do you do this round? One action per line (or PASS):
       {{cue.publish}}
       {{cue.dm}}
@@ -131,7 +131,6 @@ cue:
   publish:
     格式: "POST: {{text}}"
     说明: "Publish a new post (at most 1 per round)"
-    必填: true
     执行:
       - 如果:
           条件: "self not in round.posted"
@@ -171,12 +170,6 @@ cue:
                             目标: "roles.[author].notices"
                             值: { kind: comment, post_id: "{{target}}", text: "{{text}}", by: "{{self}}" }
                         - 设: "roles.[author].active_next = true"
-                  - 遍历:
-                      follower in 反向(chord.follows, author):
-                        - 如果:
-                            条件: "follower != self && author not in chord.blocks[follower] && self not in chord.blocks[follower]"
-                            那么:
-                              - 设: "roles.[follower].active_next = true"
 
   reply:
     格式: "REPLY {{comment_id}}: {{text}}"
@@ -203,12 +196,6 @@ cue:
                             目标: "roles.[parent_author].notices"
                             值: { kind: reply, post_id: "{{post_id}}", comment_id: "{{parent}}", text: "{{text}}", by: "{{self}}" }
                         - 设: "roles.[parent_author].active_next = true"
-                  - 遍历:
-                      follower in 反向(chord.follows, post_author):
-                        - 如果:
-                            条件: "follower != self && post_author not in chord.blocks[follower] && self not in chord.blocks[follower]"
-                            那么:
-                              - 设: "roles.[follower].active_next = true"
 
   view:
     格式: "VIEW {{post_id}}"
@@ -347,7 +334,22 @@ cue:
 phrase:
   init_setup:
     - 设: "total = 计数(roles)"
-    - 设: "round.stance_pool = 按比例分配(total, props.stance_weights, 0)"
+    - 设: "rem_order = ['0', '-1', '1', '-2', '2']"
+    - 设: "round.stance_pool = []"
+    - 遍历:
+        k in rem_order:
+          - 设: "quota = 取整(total * 缺省(props.stance_weights.[k], 0))"
+          - 重复:
+              次数: quota
+              步骤:
+                - 加入: { 目标: "round.stance_pool", 值: "{{转整数(k)}}" }
+    - 设: "rem = total - 计数(round.stance_pool)"
+    - 重复:
+        次数: rem
+        步骤:
+          - 设: "rk = rem_order.[序号 % 5]"
+          - 加入: { 目标: "round.stance_pool", 值: "{{转整数(rk)}}" }
+    - 设: "round.stance_pool = 洗牌(round.stance_pool)"
     - 遍历:
         person in roles:
           - 设: "roles.[person].stance = round.stance_pool.[序号]"
