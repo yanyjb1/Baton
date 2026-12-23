@@ -65,13 +65,13 @@ pub fn read_path(cp: &Checkpoint, path: &str, scope: &Scope) -> Value {
         return Value::Null;
     };
     let root: Value = match first {
-        "round" => {
+        "round" | "bar" => {
             if segs.get(1).map(String::as_str) == Some("value") {
                 return json!(cp.round);
             }
             Value::Object(cp.round_vars.clone().into_iter().collect())
         }
-        "role" => {
+        "role" | "voice" => {
             let name = scope.get("role").and_then(Value::as_str);
             match name.and_then(|n| cp.roles.get(n)) {
                 Some(v) => v.clone(),
@@ -87,8 +87,8 @@ pub fn read_path(cp: &Checkpoint, path: &str, scope: &Scope) -> Value {
             };
             return descend(name.clone(), &segs[2..]);
         }
-        "物" => Value::Object(cp.objects.clone().into_iter().collect()),
-        "关系" => serde_json::to_value(&cp.relations).unwrap_or(Value::Null),
+        "物" | "props" => Value::Object(cp.objects.clone().into_iter().collect()),
+        "关系" | "chord" => serde_json::to_value(&cp.relations).unwrap_or(Value::Null),
         "matrix" | "orch" => {
             let val = Value::Object(cp.params.clone().into_iter().collect());
             let rest = if first == "orch" && segs.get(1).map(String::as_str) == Some("matrix") {
@@ -132,7 +132,7 @@ pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Sco
         return;
     }
     match segs[0].as_str() {
-        "role" => {
+        "role" | "voice" => {
             if let Some(rname) = scope.get("role").and_then(Value::as_str).map(String::from) {
                 if let Some(root) = cp.roles.get_mut(&rname) {
                     set_nested(root, &segs[1..], value);
@@ -146,21 +146,21 @@ pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Sco
                 }
             }
         }
-        "round" => {
+        "round" | "bar" => {
             let mut root = Value::Object(cp.round_vars.clone().into_iter().collect());
             set_nested(&mut root, &segs[1..], value);
             if let Value::Object(map) = root {
                 cp.round_vars = map.into_iter().collect();
             }
         }
-        "物" => {
+        "物" | "props" => {
             let mut root = Value::Object(cp.objects.clone().into_iter().collect());
             set_nested(&mut root, &segs[1..], value);
             if let Value::Object(map) = root {
                 cp.objects = map.into_iter().collect();
             }
         }
-        "关系" => {
+        "关系" | "chord" => {
             if segs.len() >= 2 {
                 let rel = segs[1].clone();
                 let graph = cp.relations.entry(rel).or_default();
@@ -267,25 +267,6 @@ pub fn eval_call(cp: &Checkpoint, text: &str, scope: &Scope) -> Option<Value> {
     let raw_args = split_args(inner);
     if func == "筛选" {
         return Some(eval_filter(cp, &raw_args, scope));
-    }
-    if func == "反向" {
-        // 反向(关系.<名>, 目标) returns every source node with an edge pointing at target.
-        let rel_path = raw_args.first().map(|s| s.trim()).unwrap_or("");
-        let rel_name = rel_path.strip_prefix("关系.").unwrap_or(rel_path);
-        let target = raw_args
-            .get(1)
-            .map(|a| resolve_value(cp, &Value::String(a.trim().to_string()), scope))
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_default();
-        let mut out = Vec::new();
-        if let Some(graph) = cp.relations.get(rel_name) {
-            for (from, tos) in graph {
-                if tos.iter().any(|t| t == &target) {
-                    out.push(json!(from));
-                }
-            }
-        }
-        return Some(Value::Array(out));
     }
     let args: Vec<Value> = raw_args
         .iter()

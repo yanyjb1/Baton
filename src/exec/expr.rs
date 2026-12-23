@@ -3,19 +3,35 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 pub use crate::exec::expr_parse::{parse_expr, split_assign, BinOp, CallArg, Expr, UnaryOp};
-use crate::exec::ops::{call_builtin, num_json};
+use crate::exec::ops::{call_builtin, num_json, Rng};
 use crate::state::checkpoint::Checkpoint;
 use crate::state::paths::{as_num, read_path, resolve_value, Scope};
 
-// Evaluate an expression string; returns Null if parsing fails (static check catches errors earlier).
+// Evaluate a read-only expression string (conditions, templates); RNG stays untouched.
 pub fn eval_expr_str(cp: &Checkpoint, input: &str, scope: &Scope) -> Value {
     match parse_expr(input) {
-        Ok(expr) => eval_expr(cp, &expr, scope),
+        Ok(expr) => {
+            let mut rng = cp.rng.clone();
+            eval_expr(cp, &expr, scope, &mut rng)
+        }
         Err(_) => Value::Null,
     }
 }
 
-pub fn eval_expr(cp: &Checkpoint, expr: &Expr, scope: &Scope) -> Value {
+// Evaluate an assignment expression string, advancing `cp.rng` when calling random operators.
+pub fn eval_expr_str_mut(cp: &mut Checkpoint, input: &str, scope: &Scope) -> Value {
+    match parse_expr(input) {
+        Ok(expr) => {
+            let mut rng = cp.rng.clone();
+            let val = eval_expr(cp, &expr, scope, &mut rng);
+            cp.rng = rng;
+            val
+        }
+        Err(_) => Value::Null,
+    }
+}
+
+pub fn eval_expr(cp: &Checkpoint, expr: &Expr, scope: &Scope, rng: &mut Rng) -> Value {
     match expr {
         Expr::Null => Value::Null,
         Expr::Bool(b) => json!(b),
@@ -23,11 +39,11 @@ pub fn eval_expr(cp: &Checkpoint, expr: &Expr, scope: &Scope) -> Value {
         Expr::Str(s) => json!(s),
         Expr::Path(p) => read_path(cp, p, scope),
         Expr::List(items) => {
-            Value::Array(items.iter().map(|e| eval_expr(cp, e, scope)).collect())
+            Value::Array(items.iter().map(|e| eval_expr(cp, e, scope, rng)).collect())
         }
-        Expr::Call { name, args } => eval_call_expr(cp, name, args, scope),
+        Expr::Call { name, args } => eval_call_expr(cp, name, args, scope, rng),
         Expr::Unary { op, rhs } => {
-            let v = eval_expr(cp, rhs, scope);
+            let v = eval_expr(cp, rhs, scope, rng);
             match op {
                 UnaryOp::Not => json!(!truthy(&v)),
                 UnaryOp::Neg => num_json(-as_num(&v).unwrap_or(0.0)),
@@ -35,29 +51,29 @@ pub fn eval_expr(cp: &Checkpoint, expr: &Expr, scope: &Scope) -> Value {
         }
         Expr::Binary { op, lhs, rhs } => match op {
             BinOp::Or => {
-                let lv = eval_expr(cp, lhs, scope);
+                let lv = eval_expr(cp, lhs, scope, rng);
                 if truthy(&lv) {
                     json!(true)
                 } else {
-                    json!(truthy(&eval_expr(cp, rhs, scope)))
+                    json!(truthy(&eval_expr(cp, rhs, scope, rng)))
                 }
             }
             BinOp::And => {
-                let lv = eval_expr(cp, lhs, scope);
+                let lv = eval_expr(cp, lhs, scope, rng);
                 if !truthy(&lv) {
                     json!(false)
                 } else {
-                    json!(truthy(&eval_expr(cp, rhs, scope)))
+                    json!(truthy(&eval_expr(cp, rhs, scope, rng)))
                 }
             }
             BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                let lv = eval_expr(cp, lhs, scope);
-                let rv = eval_expr(cp, rhs, scope);
+                let lv = eval_expr(cp, lhs, scope, rng);
+                let rv = eval_expr(cp, rhs, scope, rng);
                 json!(compare_bin(*op, &lv, &rv))
             }
             BinOp::In | BinOp::NotIn => {
-                let lv = eval_expr(cp, lhs, scope);
-                let rv = eval_expr(cp, rhs, scope);
+                let lv = eval_expr(cp, lhs, scope, rng);
+                let rv = eval_expr(cp, rhs, scope, rng);
                 let hit = rv.as_array().is_some_and(|a| a.contains(&lv))
                     || rv
                         .as_object()
@@ -65,29 +81,29 @@ pub fn eval_expr(cp: &Checkpoint, expr: &Expr, scope: &Scope) -> Value {
                 json!(if *op == BinOp::In { hit } else { !hit })
             }
             BinOp::Add => {
-                let lv = eval_expr(cp, lhs, scope);
-                let rv = eval_expr(cp, rhs, scope);
+                let lv = eval_expr(cp, lhs, scope, rng);
+                let rv = eval_expr(cp, rhs, scope, rng);
                 num_json(as_num(&lv).unwrap_or(0.0) + as_num(&rv).unwrap_or(0.0))
             }
             BinOp::Sub => {
-                let lv = eval_expr(cp, lhs, scope);
-                let rv = eval_expr(cp, rhs, scope);
+                let lv = eval_expr(cp, lhs, scope, rng);
+                let rv = eval_expr(cp, rhs, scope, rng);
                 num_json(as_num(&lv).unwrap_or(0.0) - as_num(&rv).unwrap_or(0.0))
             }
             BinOp::Mul => {
-                let lv = eval_expr(cp, lhs, scope);
-                let rv = eval_expr(cp, rhs, scope);
+                let lv = eval_expr(cp, lhs, scope, rng);
+                let rv = eval_expr(cp, rhs, scope, rng);
                 num_json(as_num(&lv).unwrap_or(0.0) * as_num(&rv).unwrap_or(0.0))
             }
             BinOp::Div => {
-                let lv = eval_expr(cp, lhs, scope);
-                let rv = eval_expr(cp, rhs, scope);
+                let lv = eval_expr(cp, lhs, scope, rng);
+                let rv = eval_expr(cp, rhs, scope, rng);
                 let d = as_num(&rv).unwrap_or(0.0);
                 num_json(if d == 0.0 { 0.0 } else { as_num(&lv).unwrap_or(0.0) / d })
             }
             BinOp::Mod => {
-                let a = as_num(&eval_expr(cp, lhs, scope)).unwrap_or(0.0) as i64;
-                let b = as_num(&eval_expr(cp, rhs, scope)).unwrap_or(0.0) as i64;
+                let a = as_num(&eval_expr(cp, lhs, scope, rng)).unwrap_or(0.0) as i64;
+                let b = as_num(&eval_expr(cp, rhs, scope, rng)).unwrap_or(0.0) as i64;
                 json!(if b == 0 { 0 } else { a.rem_euclid(b) })
             }
         },
@@ -132,43 +148,33 @@ pub fn collect_expr_calls(expr: &Expr, out: &mut Vec<String>) {
     }
 }
 
-fn eval_call_expr(cp: &Checkpoint, name: &str, args: &[CallArg], scope: &Scope) -> Value {
+fn eval_call_expr(
+    cp: &Checkpoint,
+    name: &str,
+    args: &[CallArg],
+    scope: &Scope,
+    rng: &mut Rng,
+) -> Value {
     if name == "存在" || name == "exists" {
         return json!(args.first().is_some_and(|a| match a {
-            CallArg::Expr(e) => !eval_expr(cp, e, scope).is_null(),
-            CallArg::Named { value, .. } => !eval_expr(cp, value, scope).is_null(),
+            CallArg::Expr(e) => !eval_expr(cp, e, scope, rng).is_null(),
+            CallArg::Named { value, .. } => !eval_expr(cp, value, scope, rng).is_null(),
         }));
     }
     if name == "筛选" {
-        return eval_filter_args(cp, args, scope);
+        return eval_filter_args(cp, args, scope, rng);
     }
     let vals: Vec<Value> = args
         .iter()
         .map(|a| match a {
-            CallArg::Expr(e) => eval_expr(cp, e, scope),
-            CallArg::Named { value, .. } => eval_expr(cp, value, scope),
+            CallArg::Expr(e) => eval_expr(cp, e, scope, rng),
+            CallArg::Named { value, .. } => eval_expr(cp, value, scope, rng),
         })
         .collect();
-    if name == "反向" {
-        if let Some(CallArg::Expr(Expr::Path(rel_path))) = args.first() {
-            let rel_name = rel_path.strip_prefix("关系.").unwrap_or(rel_path);
-            let target = vals.get(1).and_then(Value::as_str).unwrap_or("");
-            let mut out = Vec::new();
-            if let Some(graph) = cp.relations.get(rel_name) {
-                for (from, tos) in graph {
-                    if tos.iter().any(|t| t == target) {
-                        out.push(json!(from));
-                    }
-                }
-            }
-            return Value::Array(out);
-        }
-    }
-    let mut rng = cp.rng.clone();
-    call_builtin(name, &vals, &mut rng)
+    call_builtin(name, &vals, rng)
 }
 
-fn eval_filter_args(cp: &Checkpoint, args: &[CallArg], scope: &Scope) -> Value {
+fn eval_filter_args(cp: &Checkpoint, args: &[CallArg], scope: &Scope, rng: &mut Rng) -> Value {
     let base_name = match args.first() {
         Some(CallArg::Expr(Expr::Path(p))) => p.as_str(),
         _ => return Value::Array(vec![]),
@@ -178,7 +184,7 @@ fn eval_filter_args(cp: &Checkpoint, args: &[CallArg], scope: &Scope) -> Value {
         if let CallArg::Named { key, value } = a {
             let v = match value {
                 Expr::Path(p) => resolve_value(cp, &Value::String(p.clone()), scope),
-                other => eval_expr(cp, other, scope),
+                other => eval_expr(cp, other, scope, rng),
             };
             conds.insert(key.clone(), v);
         }

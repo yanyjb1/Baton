@@ -61,21 +61,17 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
         let loc = format!("{ctx}[{i}]");
         match step {
             Step::设(s) => {
-                if s.值.is_none() && s.调用.is_none() && s.算.is_none() {
-                    errors.push(format!("{loc}: `设` 必须提供 `值`、`算` 或 `调用`"));
+                if s.值.is_none() && s.算.is_none() {
+                    errors.push(format!("{loc}: `设` 必须提供 `算` 或 `值`"));
                 }
                 if let Some(expr) = &s.算 {
-                    check_expr_str(&loc, expr, errors);
+                    if let Err(e) = parse_expr(expr) {
+                        errors.push(format!("{loc}: 算式 `{expr}` 语法错误: {e}"));
+                    }
                 }
                 if let Some(v) = &s.值 {
                     check_inline_rng(&loc, v, errors);
                 }
-                for a in &s.参数 {
-                    check_inline_rng(&loc, a, errors);
-                }
-            }
-            Step::加(s) | Step::减(s) | Step::乘(s) | Step::除(s) | Step::取模(s) => {
-                check_inline_rng(&loc, &s.值, errors);
             }
             Step::加入(s) => check_inline_rng(&loc, &s.值, errors),
             Step::移除(s) => {
@@ -136,27 +132,32 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
     }
 }
 
-// Verify block tags balance so the renderer never hits an unclosed 如果/遍历.
+// Verify block tags balance so the renderer never hits an unclosed or mismatched 如果/遍历.
 fn check_template_blocks(name: &str, body: &str, errors: &mut Vec<String>) {
-    let mut depth = 0i32;
+    let mut stack: Vec<&str> = Vec::new();
     let mut rest = body;
     while let Some(start) = rest.find("{{") {
         let after = &rest[start + 2..];
         let Some(end) = after.find("}}") else { break };
         let tag = after[..end].trim();
-        if tag.starts_with("如果") || tag.starts_with("遍历") {
-            depth += 1;
-        } else if tag == "结束" {
-            depth -= 1;
-            if depth < 0 {
-                errors.push(format!("模板 `{name}`: `结束` 多余"));
-                depth = 0;
+        if tag.starts_with("如果") {
+            stack.push("如果");
+        } else if tag.starts_with("遍历") {
+            stack.push("遍历");
+        } else if tag == "/如果" || tag == "/遍历" {
+            let expected = &tag[1..];
+            match stack.pop() {
+                Some(open) if open == expected => {}
+                Some(open) => errors.push(format!(
+                    "模板 `{name}`: `{{{{{tag}}}}}` 与未闭合的 `{open}` 不匹配"
+                )),
+                None => errors.push(format!("模板 `{name}`: `{{{{{tag}}}}}` 多余")),
             }
         }
         rest = &after[end + 2..];
     }
-    if depth != 0 {
-        errors.push(format!("模板 `{name}`: 有 {depth} 个未闭合的 如果/遍历 块"));
+    for open in stack {
+        errors.push(format!("模板 `{name}`: 有未闭合的 `{open}` 块"));
     }
 }
 
@@ -175,7 +176,7 @@ fn check_expr_str(loc: &str, expr_str: &str, errors: &mut Vec<String>) {
             for func in calls {
                 if RNG_OPS.contains(&func.as_str()) {
                     errors.push(format!(
-                        "{loc}: 随机算子 `{func}(...)` 不能在算式里内联调用（不会推进随机种子），请改用 `设.调用: {func}`"
+                        "{loc}: 随机算子 `{func}(...)` 只能写在 `设` 算式里（不会推进随机种子）"
                     ));
                 }
             }
@@ -194,7 +195,7 @@ fn check_inline_rng(loc: &str, v: &Value, errors: &mut Vec<String>) {
                     let func = t[..open].trim();
                     if RNG_OPS.contains(&func) {
                         errors.push(format!(
-                            "{loc}: 随机算子 `{func}(...)` 不能内联求值（不会推进随机种子），请改用 `设.调用: {func}`"
+                            "{loc}: 随机算子 `{func}(...)` 只能写在 `设` 算式里（不会推进随机种子）"
                         ));
                     }
                 }
@@ -275,21 +276,24 @@ fn collect_calls(steps: &[Step]) -> Vec<String> {
     out
 }
 
-// Extract all action names from `{{动作.NAME}}` placeholders inside a template.
+// Extract all action names from `{{动作.NAME}}` or `{{cue.NAME}}` placeholders inside a template.
 pub fn extract_action_refs(template: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = template;
-    while let Some(start) = rest.find("{{动作.") {
-        let after = &rest[start + "{{动作.".len()..];
-        if let Some(end) = after.find("}}") {
-            let name = after[..end].trim();
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else { break };
+        let tag = after[..end].trim();
+        if let Some(name) = tag
+            .strip_prefix("动作.")
+            .or_else(|| tag.strip_prefix("cue."))
+        {
+            let name = name.trim();
             if !name.is_empty() && !out.iter().any(|s| s == name) {
                 out.push(name.to_string());
             }
-            rest = &after[end + 2..];
-        } else {
-            break;
         }
+        rest = &after[end + 2..];
     }
     out
 }

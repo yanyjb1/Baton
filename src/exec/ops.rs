@@ -65,31 +65,6 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             let p = args.first().and_then(as_num).unwrap_or(0.0);
             json!(rng.chance(p))
         }
-        "加" => {
-            let a = args.first().and_then(as_num).unwrap_or(0.0);
-            let b = args.get(1).and_then(as_num).unwrap_or(0.0);
-            num_json(a + b)
-        }
-        "减" => {
-            let a = args.first().and_then(as_num).unwrap_or(0.0);
-            let b = args.get(1).and_then(as_num).unwrap_or(0.0);
-            num_json(a - b)
-        }
-        "乘" => {
-            let a = args.first().and_then(as_num).unwrap_or(0.0);
-            let b = args.get(1).and_then(as_num).unwrap_or(0.0);
-            num_json(a * b)
-        }
-        "除" => {
-            let a = args.first().and_then(as_num).unwrap_or(0.0);
-            let b = args.get(1).and_then(as_num).unwrap_or(0.0);
-            num_json(if b == 0.0 { 0.0 } else { a / b })
-        }
-        "取模" => {
-            let a = args.first().and_then(as_num).unwrap_or(0.0) as i64;
-            let b = args.get(1).and_then(as_num).unwrap_or(0.0) as i64;
-            json!(if b == 0 { 0 } else { a.rem_euclid(b) })
-        }
         "随机小数" => {
             let lo = args.first().and_then(as_num).unwrap_or(0.0);
             let hi = args.get(1).and_then(as_num).unwrap_or(1.0);
@@ -352,14 +327,10 @@ mod tests {
     }
 
     #[test]
-    fn arithmetic_ops_keep_whole_numbers() {
-        let mut rng = Rng::from_seed(1);
-        assert_eq!(call_builtin("加", &[json!(2), json!(3)], &mut rng), json!(5));
-        assert_eq!(call_builtin("减", &[json!(1), json!(3)], &mut rng), json!(-2));
-        assert_eq!(call_builtin("乘", &[json!(3), json!(4)], &mut rng), json!(12));
-        assert_eq!(call_builtin("除", &[json!(8), json!(2)], &mut rng), json!(4));
-        assert_eq!(call_builtin("取模", &[json!(-1), json!(5)], &mut rng), json!(4));
-        assert_eq!(call_builtin("加", &[json!("2"), json!("1")], &mut rng), json!(3));
+    fn num_json_keeps_whole_numbers() {
+        assert_eq!(num_json(5.0), json!(5));
+        assert_eq!(num_json(-2.0), json!(-2));
+        assert_eq!(num_json(2.5), json!(2.5));
     }
 
     #[test]

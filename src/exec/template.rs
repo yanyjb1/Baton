@@ -87,7 +87,7 @@ fn parse_nodes(tokens: &[Node], idx: &mut usize) -> (Vec<Node>, bool) {
         };
         let tag = tag.clone();
         *idx += 1;
-        if tag == "结束" {
+        if tag == "/如果" || tag == "/遍历" {
             return (nodes, false);
         }
         if tag == "否则" {
@@ -128,11 +128,8 @@ fn clone_leaf(n: &Node) -> Node {
 
 fn parse_each_header(rest: &str) -> (String, String) {
     let rest = rest.trim();
-    if let Some(pos) = rest.find("记为") {
-        (
-            rest[..pos].trim().to_string(),
-            rest[pos + "记为".len()..].trim().to_string(),
-        )
+    if let Some((bind, src)) = rest.split_once(" in ") {
+        (src.trim().to_string(), bind.trim().to_string())
     } else {
         (rest.to_string(), "项".to_string())
     }
@@ -182,12 +179,15 @@ fn resolve_token(
     scope: &Scope,
     depth: usize,
 ) -> String {
-    // Preserve `{{动作.*}}` placeholders so `expand_action_menus` runs after variable substitution.
-    if key.starts_with("动作.") {
+    // Preserve `{{动作.*}}` / `{{cue.*}}` placeholders so `expand_action_menus` runs after variable substitution.
+    if key.starts_with("动作.") || key.starts_with("cue.") {
         return format!("{{{{{key}}}}}");
     }
-    // Expand `{{模板.<name>(arg1, arg2, ...)}}` sub-templates cleanly.
-    if let Some(rest) = key.strip_prefix("模板.") {
+    // Expand `{{模板.<name>(arg1, arg2, ...)}}` or `{{sheet.<name>(...)}}` sub-templates cleanly.
+    if let Some(rest) = key
+        .strip_prefix("模板.")
+        .or_else(|| key.strip_prefix("sheet."))
+    {
         if let Some(rendered) = eval_template_call(templates, cp, rest, scope, depth) {
             return rendered;
         }

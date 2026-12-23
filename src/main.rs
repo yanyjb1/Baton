@@ -23,7 +23,7 @@ fn main() -> ExitCode {
 
 fn parse_cli(args: &[String]) -> Result<(String, String, Vec<String>)> {
     if args.len() < 3 {
-        bail!("usage:\n  baton check <file.score.yml> [--enable <plugin>]...\n  baton play <file.score.yml> [--enable <plugin>]...");
+        bail!("usage:\n  baton check <file.score.yml> [--enable <plugin>]...\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml>");
     }
     let cmd = args[1].clone();
     let path = args[2].clone();
@@ -57,6 +57,17 @@ fn run() -> Result<ExitCode> {
     };
 
     let text = fs::read_to_string(&path).with_context(|| format!("reading `{path}`"))?;
+    if cmd == "fmt" {
+        let formatted = score::fmt::format_score_yaml(&text);
+        if formatted == text {
+            println!("fmt (unchanged): {path}");
+        } else {
+            fs::write(&path, formatted).with_context(|| format!("writing `{path}`"))?;
+            println!("fmt: {path}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+
     let mut score = Score::from_yaml_str(&text).with_context(|| format!("parsing `{path}`"))?;
     if !enabled.is_empty() {
         score::plugin::apply_plugins(&mut score, Path::new(&path), &enabled)?;
@@ -87,7 +98,7 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         other => {
-            eprintln!("unknown subcommand `{other}` (expected `check` or `play`)");
+            eprintln!("unknown subcommand `{other}` (expected `check`, `play`, or `fmt`)");
             Ok(ExitCode::from(2))
         }
     }

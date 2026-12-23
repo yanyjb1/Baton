@@ -239,15 +239,7 @@ fn advance(
         let mut scope = merged_locals(&cp.pc_stack);
 
         match step {
-            Step::设(_)
-            | Step::加(_)
-            | Step::减(_)
-            | Step::乘(_)
-            | Step::除(_)
-            | Step::取模(_)
-            | Step::加入(_)
-            | Step::移除(_)
-            | Step::新建(_) => {
+            Step::设(_) | Step::加入(_) | Step::移除(_) | Step::新建(_) => {
                 let mut rel_log = Vec::new();
                 exec_mut_step(cp, &step, &mut scope, &mut rel_log);
                 emit_rel_deltas(out, cp.round, rel_log)?;
@@ -502,13 +494,20 @@ fn render_wake_for(
 fn expand_action_menus(score: &Score, body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
-    while let Some(start) = rest.find("{{动作.") {
+    while let Some(start) = rest.find("{{") {
         out.push_str(&rest[..start]);
-        let after = &rest[start + "{{动作.".len()..];
+        let after = &rest[start + 2..];
         if let Some(end) = after.find("}}") {
-            let name = after[..end].trim();
-            if let Some(spec) = score.actions.get(name) {
-                out.push_str(&format_action_menu(spec));
+            let tag = after[..end].trim();
+            if let Some(name) = tag
+                .strip_prefix("动作.")
+                .or_else(|| tag.strip_prefix("cue."))
+            {
+                if let Some(spec) = score.actions.get(name.trim()) {
+                    out.push_str(&format_action_menu(spec));
+                }
+            } else {
+                out.push_str(&rest[start..start + 2 + end + 2]);
             }
             rest = &after[end + 2..];
         } else {

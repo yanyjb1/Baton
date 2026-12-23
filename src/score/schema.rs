@@ -6,21 +6,21 @@ use serde_json::Value;
 // Top-level `.score.yml` specification with three reviewable layers: static data, functions, and flow.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Score {
-    #[serde(default)]
+    #[serde(default, alias = "voice")]
     pub role: BTreeMap<String, Value>,
-    #[serde(default)]
+    #[serde(default, alias = "bar")]
     pub round: BTreeMap<String, Value>,
-    #[serde(default, rename = "关系")]
+    #[serde(default, rename = "关系", alias = "chord")]
     pub relations: BTreeMap<String, Value>,
-    #[serde(default, rename = "物")]
+    #[serde(default, rename = "物", alias = "props")]
     pub objects: BTreeMap<String, Value>,
-    #[serde(default, rename = "模板")]
+    #[serde(default, rename = "模板", alias = "sheet")]
     pub templates: BTreeMap<String, TemplateSpec>,
-    #[serde(default, rename = "动作")]
+    #[serde(default, rename = "动作", alias = "cue")]
     pub actions: BTreeMap<String, ActionSpec>,
-    #[serde(default, rename = "乐段")]
+    #[serde(default, rename = "乐段", alias = "phrase")]
     pub segments: BTreeMap<String, Vec<Step>>,
-    #[serde(rename = "流程")]
+    #[serde(rename = "流程", alias = "movements")]
     pub flows: BTreeMap<String, Vec<Step>>,
 }
 
@@ -46,15 +46,10 @@ pub struct ActionSpec {
     pub 执行: Vec<Step>,
 }
 
-// One executable step represented as a single-key YAML mapping such as `{ 设: {...} }`.
+// One executable step represented as a single-key YAML mapping such as `{ 设: ... }`.
 #[derive(Debug, Clone, Serialize)]
 pub enum Step {
     设(SetStep),
-    加(MathStep),
-    减(MathStep),
-    乘(MathStep),
-    除(MathStep),
-    取模(MathStep),
     加入(PushStep),
     移除(RemoveStep),
     新建(NewRecordStep),
@@ -96,20 +91,11 @@ impl<'de> Deserialize<'de> for Step {
                         目标: lhs.to_string(),
                         值: None,
                         算: Some(rhs.to_string()),
-                        调用: None,
-                        参数: vec![],
                     }))
                 } else {
                     Ok(Step::设(serde_json::from_value(v.clone()).map_err(err)?))
                 }
             }
-            "加" => Ok(Step::加(serde_json::from_value(v.clone()).map_err(err)?)),
-            "减" => Ok(Step::减(serde_json::from_value(v.clone()).map_err(err)?)),
-            "乘" => Ok(Step::乘(serde_json::from_value(v.clone()).map_err(err)?)),
-            "除" => Ok(Step::除(serde_json::from_value(v.clone()).map_err(err)?)),
-            "取模" => Ok(Step::取模(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
             "加入" => Ok(Step::加入(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
@@ -156,13 +142,13 @@ impl<'de> Deserialize<'de> for Step {
             "唤醒" => Ok(Step::唤醒(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "探针" => Ok(Step::探针(
+            "探针" | "listen" => Ok(Step::探针(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "推进回合" => Ok(Step::推进回合(
+            "推进回合" | "next_bar" => Ok(Step::推进回合(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "结束" => Ok(Step::结束(
+            "结束" | "fine" => Ok(Step::结束(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
             other => Err(serde::de::Error::custom(format!(
@@ -179,16 +165,6 @@ pub struct SetStep {
     pub 值: Option<Value>,
     #[serde(default)]
     pub 算: Option<String>,
-    #[serde(default)]
-    pub 调用: Option<String>,
-    #[serde(default)]
-    pub 参数: Vec<Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MathStep {
-    pub 目标: String,
-    pub 值: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

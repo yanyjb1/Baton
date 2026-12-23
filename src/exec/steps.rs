@@ -3,8 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::engine::blocks::BlockTable;
-use crate::exec::expr::{eval_expr_str, truthy};
-use crate::exec::ops::{call_builtin, num_json};
+use crate::exec::expr::{eval_expr_str, eval_expr_str_mut, truthy};
 use crate::score::schema::{Cond, NewRecordStep, Score, Step};
 use crate::state::checkpoint::Checkpoint;
 use crate::state::paths::{
@@ -30,17 +29,14 @@ pub fn exec_mut_step(
     match step {
         Step::设(s) => {
             let val = if let Some(expr) = &s.算 {
-                eval_expr_str(cp, expr, scope)
-            } else if let Some(op) = &s.调用 {
-                let args: Vec<Value> = s.参数.iter().map(|a| resolve_value(cp, a, scope)).collect();
-                call_builtin(op, &args, &mut cp.rng)
+                eval_expr_str_mut(cp, expr, scope)
             } else {
                 s.值
                     .as_ref()
                     .map(|v| resolve_value(cp, v, scope))
                     .unwrap_or(Value::Null)
             };
-            if s.目标.starts_with("关系.") {
+            if is_rel_path(&s.目标) {
                 let segs = parse_segments(cp, &s.目标, scope);
                 if segs.len() == 2 {
                     diff_rel_graph(cp, &segs[1], &val, rel_log);
@@ -57,41 +53,6 @@ pub fn exec_mut_step(
             }
             write_path(cp, &s.目标, val, scope);
         }
-        Step::加(s) => {
-            let cur = as_num(&read_path(cp, &s.目标, scope)).unwrap_or(0.0);
-            let delta = as_num(&resolve_value(cp, &s.值, scope)).unwrap_or(0.0);
-            write_path(cp, &s.目标, num_json(cur + delta), scope);
-        }
-        Step::减(s) => {
-            let cur = as_num(&read_path(cp, &s.目标, scope)).unwrap_or(0.0);
-            let delta = as_num(&resolve_value(cp, &s.值, scope)).unwrap_or(0.0);
-            write_path(cp, &s.目标, num_json(cur - delta), scope);
-        }
-        Step::乘(s) => {
-            let cur = as_num(&read_path(cp, &s.目标, scope)).unwrap_or(0.0);
-            let factor = as_num(&resolve_value(cp, &s.值, scope)).unwrap_or(0.0);
-            write_path(cp, &s.目标, num_json(cur * factor), scope);
-        }
-        Step::除(s) => {
-            let cur = as_num(&read_path(cp, &s.目标, scope)).unwrap_or(0.0);
-            let denom = as_num(&resolve_value(cp, &s.值, scope)).unwrap_or(0.0);
-            write_path(
-                cp,
-                &s.目标,
-                num_json(if denom == 0.0 { 0.0 } else { cur / denom }),
-                scope,
-            );
-        }
-        Step::取模(s) => {
-            let cur = as_num(&read_path(cp, &s.目标, scope)).unwrap_or(0.0) as i64;
-            let denom = as_num(&resolve_value(cp, &s.值, scope)).unwrap_or(0.0) as i64;
-            write_path(
-                cp,
-                &s.目标,
-                json!(if denom == 0 { 0 } else { cur.rem_euclid(denom) }),
-                scope,
-            );
-        }
         Step::加入(s) => {
             let item = resolve_value(cp, &s.值, scope);
             let mut arr = read_path(cp, &s.目标, scope)
@@ -99,7 +60,7 @@ pub fn exec_mut_step(
                 .cloned()
                 .unwrap_or_default();
             // Deduplicate edges automatically when pushing into a `关系.*` adjacency list.
-            if s.目标.starts_with("关系.") {
+            if is_rel_path(&s.目标) {
                 if !arr.contains(&item) {
                     arr.push(item.clone());
                     push_rel_delta(cp, &s.目标, "add", item, scope, rel_log);
@@ -139,7 +100,7 @@ pub fn exec_mut_step(
                 }
                 arr = kept;
             }
-            if s.目标.starts_with("关系.") {
+            if is_rel_path(&s.目标) {
                 for item in removed {
                     push_rel_delta(cp, &s.目标, "remove", item, scope, rel_log);
                 }
@@ -195,6 +156,10 @@ fn create_record(cp: &mut Checkpoint, s: &NewRecordStep, scope: &mut Scope) {
     }
 }
 
+fn is_rel_path(path: &str) -> bool {
+    path.starts_with("关系.") || path.starts_with("chord.")
+}
+
 fn push_rel_delta(
     cp: &Checkpoint,
     path: &str,
@@ -204,7 +169,7 @@ fn push_rel_delta(
     rel_log: &mut Vec<RelationDelta>,
 ) {
     let segs = parse_segments(cp, path, scope);
-    if segs.len() >= 3 && segs[0] == "关系" {
+    if segs.len() >= 3 && (segs[0] == "关系" || segs[0] == "chord") {
         rel_log.push(RelationDelta {
             relation: segs[1].clone(),
             op,

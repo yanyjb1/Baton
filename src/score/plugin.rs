@@ -8,29 +8,30 @@ use serde_json::Value;
 
 use crate::score::schema::{ActionSpec, Score, Step, TemplateSpec};
 
-// Top-level plugin file shape: `plugin: { <name>: { role/round/关系/物/模板/动作/乐段/流程 } }`.
+// Top-level plugin file shape: `plugin` (or `interlude`): { <name>: { ... } }.
 #[derive(Debug, Deserialize)]
 struct PluginFile {
+    #[serde(alias = "interlude")]
     plugin: BTreeMap<String, PluginPatch>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct PluginPatch {
-    #[serde(default)]
+    #[serde(default, alias = "voice")]
     role: BTreeMap<String, Value>,
-    #[serde(default)]
+    #[serde(default, alias = "bar")]
     round: BTreeMap<String, Value>,
-    #[serde(default, rename = "关系")]
+    #[serde(default, rename = "关系", alias = "chord")]
     relations: BTreeMap<String, Value>,
-    #[serde(default, rename = "物")]
+    #[serde(default, rename = "物", alias = "props")]
     objects: BTreeMap<String, Value>,
-    #[serde(default, rename = "模板")]
+    #[serde(default, rename = "模板", alias = "sheet")]
     templates: BTreeMap<String, TemplatePatch>,
-    #[serde(default, rename = "动作")]
+    #[serde(default, rename = "动作", alias = "cue")]
     actions: BTreeMap<String, ActionPatch>,
-    #[serde(default, rename = "乐段")]
+    #[serde(default, rename = "乐段", alias = "phrase")]
     segments: BTreeMap<String, Vec<Step>>,
-    #[serde(default, rename = "流程")]
+    #[serde(default, rename = "流程", alias = "movements")]
     flows: BTreeMap<String, Vec<Step>>,
 }
 
@@ -82,7 +83,7 @@ pub fn apply_plugins(score: &mut Score, score_path: &Path, enabled: &[String]) -
 pub fn merge_plugin_yaml(score: &mut Score, text: &str, expected_name: &str) -> Result<()> {
     let file: PluginFile = serde_yaml::from_str(text)?;
     let Some(patch) = file.plugin.get(expected_name) else {
-        bail!("插件文件里缺少 `plugin.{expected_name}` 节点");
+        bail!("插件文件里缺少 `plugin.{expected_name}` 或 `interlude.{expected_name}` 节点");
     };
     merge_map_strict(&mut score.role, &patch.role, expected_name, "role")?;
     merge_map_strict(&mut score.round, &patch.round, expected_name, "round")?;
@@ -238,7 +239,7 @@ plugin:
     动作:
       吃晚饭:
         执行:
-          - 减: { 目标: "role.金钱", 值: 1 }
+          - 设: "role.金钱 = role.金钱 - 1"
       买药:
         格式: "买药：{{药名}}"
         执行: []
@@ -253,6 +254,51 @@ plugin:
         assert!(score.templates["晚间"].正文.contains("{{动作.买药}}"));
         assert_eq!(score.actions["吃晚饭"].执行.len(), 1);
         assert!(score.actions.contains_key("买药"));
+        assert_eq!(score.flows["主流程"].len(), 2);
+    }
+
+    #[test]
+    fn merges_interlude_and_orchestral_aliases() {
+        let base_yaml = r#"
+voice:
+  金钱: 100
+bar:
+  备注: ""
+chord:
+  关注: {}
+props:
+  商品:
+    冰美式: { 价格: 18 }
+sheet:
+  晚间:
+    参数: [人]
+    正文: "余额 {{人.金钱}}"
+cue:
+  吃晚饭:
+    格式: "晚饭：{{餐名}}"
+    执行: []
+phrase:
+  收尾: []
+movements:
+  主流程:
+    - 结束: true
+"#;
+        let plugin_yaml = r#"
+interlude:
+  encore:
+    voice:
+      vip: false
+    props:
+      商品:
+        红糖姜茶: { 价格: 22 }
+    movements:
+      主流程:
+        - 记录: { type: encore }
+"#;
+        let mut score = Score::from_yaml_str(base_yaml).unwrap();
+        merge_plugin_yaml(&mut score, plugin_yaml, "encore").unwrap();
+        assert!(score.role.contains_key("vip"));
+        assert!(score.objects["商品"].get("红糖姜茶").is_some());
         assert_eq!(score.flows["主流程"].len(), 2);
     }
 
