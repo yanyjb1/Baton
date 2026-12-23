@@ -100,6 +100,18 @@ fn handle_retry_result(
     result: Option<&Value>,
     out: &mut impl Write,
 ) -> Result<()> {
+    if let Some(err) = result.and_then(|v| v.get("error")).and_then(Value::as_str) {
+        emit_log(
+            out,
+            json!({
+                "type": "retry_error",
+                "round": cp.round,
+                "role": pending.role,
+                "error": err,
+            }),
+        )?;
+        return Ok(());
+    }
     let replies = read_wake_replies(result)?;
     apply_retry_reply(score, blocks, cp, pending, &replies, out)
 }
@@ -148,8 +160,6 @@ fn read_wake_replies(result: Option<&Value>) -> Result<BTreeMap<String, String>>
         let line = String::from_utf8_lossy(&buf);
         let text = if let Ok(v) = serde_json::from_str::<Value>(&line) {
             v.get("text")
-                .or_else(|| v.get("reply"))
-                .or_else(|| v.get("content"))
                 .and_then(Value::as_str)
                 .unwrap_or("")
                 .to_string()
@@ -269,7 +279,7 @@ pub(crate) fn emit_rel_deltas(
 }
 
 pub(crate) fn emit_log(out: &mut impl Write, data: Value) -> Result<()> {
-    // Intentionally omit `state` so `orch` does not rewrite checkpoint.json on every log.
+    // Rehearsal reads these frames directly; `play` buffers them in `cp.pending_logs` and emits each with `state` for exact `--resume`.
     let frame = json!({ "call": "log", "args": { "data": data } });
     writeln!(out, "{frame}")?;
     out.flush()?;

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -25,6 +25,8 @@ pub struct Checkpoint {
     pub pending_retry: Option<PendingRetry>,
     #[serde(default)]
     pub last_wake: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub pending_logs: VecDeque<Value>,
 }
 
 impl Checkpoint {
@@ -117,5 +119,6 @@ pub fn init_checkpoint(
         pending_wake: None,
         pending_retry: None,
         last_wake: BTreeMap::new(),
+        pending_logs: VecDeque::new(),
     }
 }

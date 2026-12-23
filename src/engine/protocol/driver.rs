@@ -1,5 +1,5 @@
 // Judge protocol main loop over stdin/stdout: read one event, advance the pc_stack to the next suspension point.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, BufRead, Write};
 
 use anyhow::{Context, Result};
@@ -37,13 +37,62 @@ struct InboundEvent {
     result: Option<Value>,
 }
 
-// Run the judge protocol loop over stdin/stdout: one JSON line in, one or more calls out.
+fn extract_log_data(buf: &[u8], queue: &mut VecDeque<Value>) -> Result<()> {
+    let raw = String::from_utf8_lossy(buf);
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let frame: Value = serde_json::from_str(trimmed).context("parsing outbound log frame")?;
+        if frame.get("call").and_then(Value::as_str) == Some("log") {
+            let data = frame
+                .get("args")
+                .and_then(|a| a.get("data"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            queue.push_back(data);
+        }
+    }
+    Ok(())
+}
+
+fn emit_pending_log(cp: &mut Checkpoint, out: &mut impl Write) -> Result<bool> {
+    let Some(data) = cp.pending_logs.pop_front() else {
+        return Ok(false);
+    };
+    emit_call(out, "log", json!({ "data": data }), Some(cp))?;
+    Ok(true)
+}
+
+fn drive(
+    score: &Score,
+    blocks: &BlockTable,
+    cp: &mut Checkpoint,
+    out: &mut impl Write,
+    buf: &mut Vec<u8>,
+) -> Result<()> {
+    if emit_pending_log(cp, out)? {
+        return Ok(());
+    }
+    buf.clear();
+    advance_inner(score, blocks, cp, buf, true)?;
+    if emit_pending_log(cp, out)? {
+        return Ok(());
+    }
+    out.write_all(buf)?;
+    out.flush()?;
+    Ok(())
+}
+
+// Run the judge protocol loop over stdin/stdout: strictly one stateful call per event.
 pub fn run_stdio(score: &Score) -> Result<()> {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = stdout.lock();
     let blocks = BlockTable::from_score(score);
     let mut cp: Option<Checkpoint> = None;
+    let mut buf: Vec<u8> = Vec::new();
 
     for line in stdin.lock().lines() {
         let line = line.context("reading stdin")?;
@@ -56,24 +105,48 @@ pub fn run_stdio(score: &Score) -> Result<()> {
             "start" => {
                 let state = init_checkpoint(score, evt.round, &evt.roles, evt.params);
                 cp = Some(state);
-                advance(score, &blocks, cp.as_mut().unwrap(), &mut out)?;
+                drive(score, &blocks, cp.as_mut().unwrap(), &mut out, &mut buf)?;
             }
             "load" => {
-                let raw = evt.state.context("`load` event missing `state`")?;
-                let state: Checkpoint =
-                    serde_json::from_value(raw).context("deserializing checkpoint state")?;
-                cp = Some(state);
-                advance(score, &blocks, cp.as_mut().unwrap(), &mut out)?;
+                buf.clear();
+                if let Some(raw) = evt.state {
+                    if !raw.is_null() {
+                        let state: Checkpoint = serde_json::from_value(raw)
+                            .context("deserializing checkpoint state")?;
+                        cp = Some(state);
+                    }
+                }
             }
             "result" => {
+                let call = evt.call.as_deref().unwrap_or("");
                 let state = cp.as_mut().context("received `result` before start/load")?;
                 state.round = evt.round;
-                let call = evt.call.as_deref().unwrap_or("");
-                let pending_wake = state.pending_wake.take().unwrap_or(PendingWake {
-                    roles: Vec::new(),
-                    action_order: Vec::new(),
-                });
-                let pending_retry = state.pending_retry.take();
+                if call == "log" {
+                    drive(score, &blocks, state, &mut out, &mut buf)?;
+                    continue;
+                }
+                let pending_wake = if call == "wake" {
+                    state
+                        .pending_wake
+                        .take()
+                        .context("received `wake` result with no pending_wake")?
+                } else {
+                    PendingWake {
+                        roles: Vec::new(),
+                        action_order: Vec::new(),
+                    }
+                };
+                let pending_retry = if call == "retry" {
+                    Some(
+                        state
+                            .pending_retry
+                            .take()
+                            .context("received `retry` result with no pending_retry")?,
+                    )
+                } else {
+                    None
+                };
+                buf.clear();
                 handle_result(
                     score,
                     &blocks,
@@ -82,9 +155,10 @@ pub fn run_stdio(score: &Score) -> Result<()> {
                     pending_wake,
                     pending_retry,
                     evt.result.as_ref(),
-                    &mut out,
+                    &mut buf,
                 )?;
-                advance(score, &blocks, state, &mut out)?;
+                extract_log_data(&buf, &mut state.pending_logs)?;
+                drive(score, &blocks, state, &mut out, &mut buf)?;
             }
             "end" => break,
             other => eprintln!("baton: ignoring unknown event `{other}`"),
@@ -99,6 +173,16 @@ pub(crate) fn advance(
     blocks: &BlockTable,
     cp: &mut Checkpoint,
     out: &mut impl Write,
+) -> Result<()> {
+    advance_inner(score, blocks, cp, out, false)
+}
+
+fn advance_inner(
+    score: &Score,
+    blocks: &BlockTable,
+    cp: &mut Checkpoint,
+    out: &mut impl Write,
+    suspend_on_log: bool,
 ) -> Result<()> {
     loop {
         let Some(top_idx) = cp.pc_stack.len().checked_sub(1) else {
@@ -133,9 +217,25 @@ pub(crate) fn advance(
                 let mut rel_log = Vec::new();
                 exec_mut_step(cp, step, &mut scope, &mut rel_log)
                     .map_err(|e| anyhow::anyhow!("{block_id}[{step_idx}]: {e}"))?;
-                emit_rel_deltas(out, cp.round, rel_log)?;
                 cp.pc_stack[top_idx].locals = scope;
                 cp.pc_stack[top_idx].step_idx += 1;
+                if suspend_on_log {
+                    if !rel_log.is_empty() {
+                        for d in rel_log {
+                            cp.pending_logs.push_back(json!({
+                                "type": "relation",
+                                "round": cp.round,
+                                "relation": d.relation,
+                                "op": d.op,
+                                "from": d.from,
+                                "to": d.to,
+                            }));
+                        }
+                        return Ok(());
+                    }
+                } else {
+                    emit_rel_deltas(out, cp.round, rel_log)?;
+                }
             }
             Step::如果(s) => {
                 let cond_ok = eval_cond(cp, &s.条件, &scope)
@@ -187,11 +287,29 @@ pub(crate) fn advance(
             }
             Step::记录(data) => {
                 let rendered = resolve_data_value(cp, data, &scope);
-                emit_log(out, rendered)?;
                 cp.pc_stack[top_idx].step_idx += 1;
+                if suspend_on_log {
+                    cp.pending_logs.push_back(rendered);
+                    return Ok(());
+                }
+                emit_log(out, rendered)?;
             }
             Step::唤醒(w) => {
                 let (args, role_list) = build_wake_args(score, cp, w, &scope);
+                cp.pc_stack[top_idx].step_idx += 1;
+                if role_list.is_empty() {
+                    let msg = json!({
+                        "type": "wake_skipped",
+                        "round": cp.round,
+                        "reason": "no valid target roles",
+                    });
+                    if suspend_on_log {
+                        cp.pending_logs.push_back(msg);
+                        return Ok(());
+                    }
+                    emit_log(out, msg)?;
+                    continue;
+                }
                 let action_order = if !w.结算顺序.is_empty() {
                     w.结算顺序.clone()
                 } else {
@@ -215,7 +333,6 @@ pub(crate) fn advance(
                     roles: role_list,
                     action_order,
                 });
-                cp.pc_stack[top_idx].step_idx += 1;
                 emit_call(
                     out,
                     "wake",
@@ -228,6 +345,20 @@ pub(crate) fn advance(
                 let to = render_template(&score.templates, cp, &s.对象, &scope);
                 let text = render_template(&score.templates, cp, &s.内容, &scope);
                 cp.pc_stack[top_idx].step_idx += 1;
+                if to != "all" && !cp.roles.contains_key(&to) {
+                    let msg = json!({
+                        "type": "say_skipped",
+                        "round": cp.round,
+                        "to": to,
+                        "reason": "unknown target role",
+                    });
+                    if suspend_on_log {
+                        cp.pending_logs.push_back(msg);
+                        return Ok(());
+                    }
+                    emit_log(out, msg)?;
+                    continue;
+                }
                 emit_call(out, "say", json!({ "to": to, "text": text }), Some(cp))?;
                 return Ok(());
             }
@@ -235,13 +366,18 @@ pub(crate) fn advance(
                 let who: Vec<String> = resolve_source(cp, &p.对象, &scope)
                     .into_iter()
                     .filter_map(|v| v.as_str().map(String::from))
+                    .filter(|name| cp.roles.contains_key(name))
                     .collect();
-                let ask = render_template(&score.templates, cp, &p.话术, &scope);
                 cp.pc_stack[top_idx].step_idx += 1;
+                if who.is_empty() {
+                    continue;
+                }
+                let ask = render_template(&score.templates, cp, &p.话术, &scope);
+                let times = p.次数.max(1);
                 emit_call(
                     out,
                     "probe",
-                    json!({ "who": who, "ask": [ask], "times": p.次数 }),
+                    json!({ "who": who, "ask": [ask], "times": times }),
                     Some(cp),
                 )?;
                 return Ok(());
@@ -358,7 +494,7 @@ fn build_wake_args(
         return (out, ordered);
     };
     let targets = resolve_source(cp, &w.对象, scope);
-    // Declaration order (role_order) so settling follows the roster, not lexical names.
+    // Follow the roster order received from `start.roles`.
     let roster = cp.ordered_roles();
     let mut seen = std::collections::BTreeSet::new();
     for name in &roster {
@@ -373,6 +509,9 @@ fn build_wake_args(
         let Some(role_name) = t.as_str() else {
             continue;
         };
+        if !cp.roles.contains_key(role_name) {
+            continue;
+        }
         if seen.insert(role_name.to_string()) {
             render_wake_for(role_name, score, cp, tpl, scope, &mut out);
             ordered.push(role_name.to_string());
