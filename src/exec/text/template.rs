@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use crate::exec::expr::{eval_expr_str, truthy};
-use crate::exec::parse::value_to_display;
+use crate::lang::core::eval::{eval_expr_str, truthy};
+use crate::lang::operator::builtin::value_to_display;
 use crate::score::schema::TemplateSpec;
 use crate::state::checkpoint::Checkpoint;
-use crate::state::paths::{
-    eval_call, parse_source_str, read_path, resolve_source, resolve_value, split_args, Scope,
-};
+use crate::lang::core::parser::split_args;
+use crate::lang::source::{eval_call, resolve_source, resolve_value, Scope};
+use crate::score::schema::parse_source_str;
+use crate::state::paths::read_path;
 
 const MAX_TEMPLATE_DEPTH: usize = 8;
 

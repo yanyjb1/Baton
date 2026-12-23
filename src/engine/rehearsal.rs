@@ -5,13 +5,14 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::engine::blocks::BlockTable;
-use crate::engine::runtime::{advance, apply_retry_reply, apply_wake_replies};
+use crate::exec::flow::block::BlockTable;
+use crate::engine::protocol::driver::advance;
+use crate::engine::protocol::settle::{apply_retry_reply, apply_wake_replies};
 use crate::score::schema::{ActionSpec, Score};
 use crate::state::checkpoint::{init_checkpoint, Checkpoint};
 
 // Options for in-memory simulated execution (`baton rehearsal`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RehearsalOpts {
     pub roles: usize,
     pub rounds: usize,

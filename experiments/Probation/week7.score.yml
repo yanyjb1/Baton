@@ -1,5 +1,5 @@
 # 职场试用期 7 天版主总谱（基础版：派活、上午/下午工作、危机、晚间点评、夜间晚餐与睡眠、第 7 天述职终审）
-# 可选插件：--enable menstruation,upward_social,shop（位于 examples/probation/plugins/）
+# 可选插件：--enable menstruation,upward_social,shop（位于 experiments/Probation/plugins/）
 # 引擎内置：引入文件合并、按动作类型分批结算、say、retry 与 rehearsal 演练。
 
 # === I. PRELUDE ===

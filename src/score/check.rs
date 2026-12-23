@@ -2,19 +2,10 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use crate::exec::expr::{collect_expr_calls, parse_expr};
+use crate::lang::core::eval::{collect_expr_calls, parse_expr};
+use crate::score::lexicon::keyword;
 use crate::score::schema::{Cond, Score, Step};
 
-const RNG_OPS: &[&str] = &[
-    "概率",
-    "选一个",
-    "洗牌",
-    "随机小数",
-    "随机整数",
-    "按比例分配",
-    "按概率连边",
-    "随机重连",
-];
 
 // Validate a parsed `.score.yml` statically before running.
 pub fn check_score(score: &Score) -> Vec<String> {
@@ -189,7 +180,7 @@ fn check_expr_str(loc: &str, expr_str: &str, errors: &mut Vec<String>) {
             let mut calls = Vec::new();
             collect_expr_calls(&ast, &mut calls);
             for func in calls {
-                if RNG_OPS.contains(&func.as_str()) {
+                if keyword::is_rng_op(&func) {
                     errors.push(format!(
                         "{loc}: 随机算子 `{func}(...)` 只能写在 `设` 算式里（不会推进随机种子）"
                     ));
@@ -208,7 +199,7 @@ fn check_inline_rng(loc: &str, v: &Value, errors: &mut Vec<String>) {
             if let Some(open) = t.find('(') {
                 if t.ends_with(')') {
                     let func = t[..open].trim();
-                    if RNG_OPS.contains(&func) {
+                    if keyword::is_rng_op(func) {
                         errors.push(format!(
                             "{loc}: 随机算子 `{func}(...)` 只能写在 `设` 算式里（不会推进随机种子）"
                         ));
@@ -228,7 +219,11 @@ fn check_template_inline_rng(tpl_name: &str, body: &str, errors: &mut Vec<String
         let after = &rest[start + 2..];
         let Some(end) = after.find("}}") else { break };
         let tag = after[..end].trim();
-        for op in RNG_OPS {
+        for k in keyword::OPERATORS.iter().chain(keyword::GRAPH_OPS.iter()) {
+            if !k.rng {
+                continue;
+            }
+            let op = k.zh;
             if tag.contains(&format!("{op}(")) {
                 errors.push(format!(
                     "模板 `{tpl_name}`: 随机算子 `{op}(...)` 不能在模板里内联调用，请先在步骤里用 `设.调用: {op}`"

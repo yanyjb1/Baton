@@ -1,4 +1,5 @@
-// Parsed expression AST used by `设` assignments, `如果` conditions, and template `{{如果 ...}}`.
+// Expression lexer and parser: the pure leaf that turns text into an AST, plus brace-scanning helpers.
+use serde_json::Value;
 #[derive(Debug, Clone)]
 pub enum Expr {
     Null,
@@ -511,5 +512,40 @@ impl Parser {
             }
         }
         Ok(args)
+    }
+}
+
+// Split a call's arguments on top-level commas only so nested calls remain intact.
+pub fn split_args(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    if s.trim().is_empty() {
+        return out;
+    }
+    let mut depth = 0i32;
+    let mut start = 0usize;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push(&s[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&s[start..]);
+    out
+}
+
+// Parse a bare scalar into a JSON literal: 是/true, 否/false, integer, else the raw string.
+pub fn parse_literal(s: &str) -> Value {
+    match s {
+        "是" | "true" => Value::Bool(true),
+        "否" | "false" => Value::Bool(false),
+        _ => s
+            .parse::<i64>()
+            .map(Value::from)
+            .unwrap_or_else(|_| Value::String(s.to_string())),
     }
 }

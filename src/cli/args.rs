@@ -1,0 +1,148 @@
+use anyhow::{bail, Context, Result};
+
+use serde_json::{json, Value};
+
+use crate::engine::rehearsal::RehearsalOpts;
+use crate::score::lexicon::convert::Style;
+
+#[derive(Debug, Default)]
+pub struct CliArgs {
+    pub command: Command,
+    pub path: String,
+    pub enabled: Vec<String>,
+    pub fmt_to: Option<Style>,
+    pub rehearsal: RehearsalOpts,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum Command {
+    Check,
+    Play,
+    Fmt,
+    Rehearsal,
+    Explain,
+    #[default]
+    None,
+}
+
+pub fn parse(argv: &[String]) -> Result<CliArgs> {
+    if argv.len() < 2 {
+        bail!(
+            "usage:\n  baton check <file.score.yml> [--enable <plugin>]...\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--roles N] [--rounds N] [--seed N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]"
+        );
+    }
+    let command = match argv[1].as_str() {
+        "check" => Command::Check,
+        "play" => Command::Play,
+        "fmt" => Command::Fmt,
+        "rehearsal" => Command::Rehearsal,
+        "explain" => Command::Explain,
+        other => bail!(
+            "unknown subcommand `{other}` (expected `check`, `play`, `fmt`, `rehearsal`, or `explain`)"
+        ),
+    };
+    // `explain` writes to the cwd and takes no score path; every other command needs one.
+    let (path, mut i) = if command == Command::Explain {
+        if argv.len() < 2 {
+            bail!("usage: baton explain [--zh|--en|--score]");
+        }
+        (String::new(), 2)
+    } else {
+        let Some(p) = argv.get(2) else {
+            bail!("`baton {0}` requires a score path", argv[1]);
+        };
+        (p.clone(), 3)
+    };
+    let mut args = CliArgs {
+        command,
+        path,
+        rehearsal: RehearsalOpts {
+            roles: 6,
+            rounds: 2,
+            seed: 42,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    while i < argv.len() {
+        match argv[i].as_str() {
+            "--enable" => {
+                let Some(val) = argv.get(i + 1) else {
+                    bail!("`--enable` requires a plugin name");
+                };
+                for part in val.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    args.enabled.push(part.to_string());
+                }
+                i += 2;
+            }
+            "--roles" => {
+                let val = argv.get(i + 1).context("`--roles` requires a number")?;
+                args.rehearsal.roles = val.parse().context("invalid `--roles` value")?;
+                i += 2;
+            }
+            "--rounds" => {
+                let val = argv.get(i + 1).context("`--rounds` requires a number")?;
+                args.rehearsal.rounds = val.parse().context("invalid `--rounds` value")?;
+                i += 2;
+            }
+            "--seed" => {
+                let val = argv.get(i + 1).context("`--seed` requires a number")?;
+                args.rehearsal.seed = val.parse().context("invalid `--seed` value")?;
+                i += 2;
+            }
+            "--param" => {
+                let val = argv.get(i + 1).context("`--param` requires `k=v`")?;
+                let (k, v) = val.split_once('=').context("`--param` expects `k=v`")?;
+                args.rehearsal
+                    .params
+                    .insert(k.trim().to_string(), parse_param_val(v.trim()));
+                i += 2;
+            }
+            "--script" => {
+                let val = argv.get(i + 1).context("`--script` requires a file path")?;
+                args.rehearsal.script_path = Some(val.clone());
+                i += 2;
+            }
+            "--to" => {
+                let val = argv.get(i + 1).context("`--to` requires `zh`, `en`, or `score`")?;
+                args.fmt_to = Some(
+                    Style::parse(val)
+                        .with_context(|| format!("invalid `--to` value `{val}` (expected zh|en|score)"))?,
+                );
+                i += 2;
+            }
+            "--zh" => {
+                args.fmt_to = Some(Style::Zh);
+                i += 1;
+            }
+            "--en" => {
+                args.fmt_to = Some(Style::En);
+                i += 1;
+            }
+            "--score" => {
+                args.fmt_to = Some(Style::Score);
+                i += 1;
+            }
+            "--verbose" => {
+                args.rehearsal.verbose = true;
+                i += 1;
+            }
+            other => bail!("unknown argument `{other}`"),
+        }
+    }
+    Ok(args)
+}
+
+fn parse_param_val(raw: &str) -> Value {
+    if let Ok(i) = raw.parse::<i64>() {
+        json!(i)
+    } else if let Ok(f) = raw.parse::<f64>() {
+        json!(f)
+    } else if raw == "true" {
+        json!(true)
+    } else if raw == "false" {
+        json!(false)
+    } else {
+        json!(raw)
+    }
+}

@@ -2,14 +2,15 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use crate::engine::blocks::BlockTable;
-use crate::exec::expr::{eval_expr_str, eval_expr_str_mut, truthy};
+use crate::exec::flow::block::BlockTable;
+use crate::lang::core::eval::{eval_expr_str, eval_expr_str_mut, truthy};
 use crate::score::schema::{Cond, NewRecordStep, Score, Step};
 use crate::state::checkpoint::Checkpoint;
-use crate::state::paths::{
-    as_num, parse_segments, read_path, resolve_data_value, resolve_source, resolve_value,
-    write_path, Scope,
+use crate::lang::operator::builtin::as_num;
+use crate::lang::source::{
+    resolve_data_value, resolve_source, resolve_value, Scope,
 };
+use crate::state::paths::{parse_segments, read_path, write_path};
 
 // One actual edge addition or removal emitted to events.jsonl without entering checkpoint state.
 #[derive(Debug, Clone)]

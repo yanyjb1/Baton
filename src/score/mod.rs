@@ -1,6 +1,5 @@
 pub mod check;
-pub mod convert;
-pub mod fmt;
-pub mod import;
-pub mod plugin;
+pub mod format;
+pub mod lexicon;
+pub mod loading;
 pub mod schema;

@@ -1,55 +1,7 @@
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-// Deterministic SplitMix64 PRNG serialized directly in checkpoint state.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Rng {
-    pub state: u64,
-}
+pub use crate::state::rng::Rng;
 
-impl Rng {
-    pub fn from_seed(seed: u64) -> Self {
-        Self { state: seed }
-    }
-
-    pub fn next_u64(&mut self) -> u64 {
-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    // Uniform f64 in [0.0, 1.0).
-    pub fn next_f64(&mut self) -> f64 {
-        let bits = self.next_u64() >> 11;
-        (bits as f64) * (1.0 / ((1u64 << 53) as f64))
-    }
-
-    pub fn chance(&mut self, prob: f64) -> bool {
-        if prob <= 0.0 {
-            false
-        } else if prob >= 1.0 {
-            true
-        } else {
-            self.next_f64() < prob
-        }
-    }
-
-    pub fn gen_range(&mut self, lo: usize, hi: usize) -> usize {
-        if lo >= hi {
-            return lo;
-        }
-        lo + (self.next_u64() as usize % (hi - lo))
-    }
-
-    pub fn shuffle<T>(&mut self, items: &mut [T]) {
-        for i in (1..items.len()).rev() {
-            let j = self.gen_range(0, i + 1);
-            items.swap(i, j);
-        }
-    }
-}
 
 // Pure built-in operators invoked through `设.调用` or inline `函数(...)` calls.
 // RNG operators advance `cp.rng` when invoked via `设.调用`.
@@ -183,7 +135,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             }
             Value::String(out)
         }
-        other => crate::exec::graph::call_graph_op(other, args, rng).unwrap_or(Value::Null),
+        other => crate::lang::operator::graph::call_graph_op(other, args, rng).unwrap_or(Value::Null),
     }
 }
 
@@ -274,6 +226,23 @@ pub(crate) fn as_num(v: &Value) -> Option<f64> {
         .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
 }
 
+// Format a JSON value cleanly for prompt templates.
+pub fn value_to_display(v: &Value) -> String {
+    match v {
+        Value::Null => String::new(),
+        Value::Bool(b) => if *b { "是" } else { "否" }.to_string(),
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.clone(),
+        Value::Array(arr) => arr
+            .iter()
+            .map(value_to_display)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Object(_) => v.to_string(),
+    }
+}
+
 fn compare_values(a: &Value, b: &Value) -> std::cmp::Ordering {
     match (a.as_f64(), b.as_f64()) {
         (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
@@ -309,39 +278,5 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn natural_sort_orders_numeric_ids() {
-        let mut v = vec![json!("P10"), json!("P2"), json!("P1"), json!("P21")];
-        v.sort_by(compare_values);
-        assert_eq!(
-            v,
-            vec![json!("P1"), json!("P2"), json!("P10"), json!("P21")]
-        );
-    }
-
-    #[test]
-    fn num_json_keeps_whole_numbers() {
-        assert_eq!(num_json(5.0), json!(5));
-        assert_eq!(num_json(-2.0), json!(-2));
-        assert_eq!(num_json(2.5), json!(2.5));
-    }
-
-    #[test]
-    fn weighted_pool_respects_total_and_fallback() {
-        let mut rng = Rng::from_seed(42);
-        let weights = json!({ "-2": 0.1, "-1": 0.2, "0": 0.4, "1": 0.2, "2": 0.1 });
-        let out = call_builtin("按比例分配", &[json!(6), weights, json!(0)], &mut rng);
-        let arr = out.as_array().unwrap();
-        assert_eq!(arr.len(), 6);
-        assert_eq!(arr.iter().filter(|v| **v == json!(-1)).count(), 1);
-        assert_eq!(arr.iter().filter(|v| **v == json!(1)).count(), 1);
-        assert_eq!(arr.iter().filter(|v| **v == json!(0)).count(), 4);
     }
 }

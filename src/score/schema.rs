@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::lang::core::parser::{parse_literal, split_args};
+
 // Top-level `.score.yml` specification with three reviewable layers: static data, functions, and flow.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Score {
@@ -98,7 +100,7 @@ impl<'de> Deserialize<'de> for Step {
         match k.as_str() {
             "设" | "set" => {
                 if let Some(s) = v.as_str() {
-                    let (lhs, rhs) = crate::exec::expr::split_assign(s).ok_or_else(|| {
+                    let (lhs, rhs) = crate::lang::core::parser::split_assign(s).ok_or_else(|| {
                         serde::de::Error::custom(format!("`设` 算式格式应为 `目标 = 表达式`: `{s}`"))
                     })?;
                     Ok(Step::设(SetStep {
@@ -144,7 +146,7 @@ impl<'de> Deserialize<'de> for Step {
                 };
                 let steps: Vec<Step> = serde_json::from_value(body.clone()).map_err(err)?;
                 Ok(Step::遍历(EachStep {
-                    来源: crate::state::paths::parse_source_str(src.trim()),
+                    来源: parse_source_str(src.trim()),
                     记为: Some(bind.trim().to_string()),
                     步骤: steps,
                 }))
@@ -325,5 +327,30 @@ impl Score {
     pub fn from_yaml_str(text: &str) -> anyhow::Result<Self> {
         let score: Self = serde_yaml::from_str(text)?;
         Ok(score)
+    }
+}
+
+// Parse a template source expression (`筛选(base, k = v, ...)` or a bare path/call) into SourceExpr.
+pub fn parse_source_str(s: &str) -> SourceExpr {
+    let s = s.trim();
+    let filter_body = s
+        .strip_prefix("筛选(")
+        .or_else(|| s.strip_prefix("filter("))
+        .and_then(|x| x.strip_suffix(')'));
+    if let Some(inner) = filter_body {
+        let parts = split_args(inner);
+        let base = parts.first().map(|p| p.trim()).unwrap_or("").to_string();
+        let mut conds = BTreeMap::new();
+        for pair in parts.iter().skip(1) {
+            if let Some((k, v)) = pair.split_once('=') {
+                conds.insert(k.trim().to_string(), parse_literal(v.trim()));
+            }
+        }
+        SourceExpr::Filter {
+            筛选: base,
+            条件: conds,
+        }
+    } else {
+        SourceExpr::Path(s.to_string())
     }
 }

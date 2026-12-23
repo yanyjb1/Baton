@@ -1,5 +1,5 @@
 # 极化实验总谱（基础版：发帖、关注网、私信、取关、探针）
-# 可选插件：--enable comments,like,block（位于 examples/plugins/）
+# 可选插件：--enable comments,like,block（位于 experiments/Polarization/plugins/）
 # 引擎自动记录：动作流水（action）、解析异常（unmatched/missing_required）、关系增删（relation）与回合快照（round_summary）。
 
 # === I. PRELUDE ===

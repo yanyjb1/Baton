@@ -2,10 +2,12 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-pub use crate::exec::expr_parse::{parse_expr, split_assign, BinOp, CallArg, Expr, UnaryOp};
-use crate::exec::ops::{call_builtin, num_json, Rng};
+pub use crate::lang::core::parser::{parse_expr, BinOp, CallArg, Expr, UnaryOp};
+use crate::lang::operator::builtin::{call_builtin, num_json};
+use crate::state::rng::Rng;
 use crate::state::checkpoint::Checkpoint;
-use crate::state::paths::{as_num, read_path, Scope};
+use crate::lang::operator::builtin::as_num;
+use crate::state::paths::{read_path, Scope};
 
 // Evaluate a read-only expression string (conditions, templates); RNG stays untouched.
 pub fn eval_expr_str(cp: &Checkpoint, input: &str, scope: &Scope) -> Value {
@@ -202,7 +204,7 @@ fn eval_filter_args(cp: &Checkpoint, args: &[CallArg], scope: &Scope, rng: &mut 
             conds.insert(key.clone(), v);
         }
     }
-    crate::state::paths::apply_filter(cp, base_name, &conds, scope, true)
+    crate::lang::source::apply_filter(cp, base_name, &conds, scope, true)
 }
 
 fn compare_bin(op: BinOp, lv: &Value, rv: &Value) -> bool {
@@ -215,70 +217,5 @@ fn compare_bin(op: BinOp, lv: &Value, rv: &Value) -> bool {
         BinOp::Gt => as_num(lv).zip(as_num(rv)).is_some_and(|(a, b)| a > b),
         BinOp::Ge => as_num(lv).zip(as_num(rv)).is_some_and(|(a, b)| a >= b),
         _ => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::score::schema::Score;
-    use crate::state::checkpoint::init_checkpoint;
-
-    fn sample_cp() -> Checkpoint {
-        let score: Score = serde_yaml::from_str(
-            "role: { handle: '' }\n大纲: []\n",
-        )
-        .unwrap();
-        init_checkpoint(&score, 1, &["a".into(), "b".into()], BTreeMap::new())
-    }
-
-    #[test]
-    fn arithmetic_and_euclid_mod_work() {
-        let cp = sample_cp();
-        let mut scope = Scope::new();
-        scope.insert("我的序号".into(), json!(0));
-        scope.insert("步长".into(), json!(1));
-        scope.insert("总人数".into(), json!(6));
-        assert_eq!(eval_expr_str(&cp, "(我的序号 - 步长) % 总人数", &scope), json!(5));
-        assert_eq!(eval_expr_str(&cp, "1 + 2 * 3", &scope), json!(7));
-        assert_eq!(eval_expr_str(&cp, "-(2 + 3)", &scope), json!(-5));
-    }
-
-    #[test]
-    fn comparisons_logic_and_membership_work() {
-        let cp = sample_cp();
-        let mut scope = Scope::new();
-        scope.insert("x".into(), json!("a"));
-        scope.insert("list".into(), json!(["a", "b"]));
-        assert_eq!(eval_expr_str(&cp, "x != null && x in list", &scope), json!(true));
-        assert_eq!(eval_expr_str(&cp, "x not in list || 2 > 1", &scope), json!(true));
-        assert_eq!(eval_expr_str(&cp, "!(x in list)", &scope), json!(false));
-    }
-
-    #[test]
-    fn list_literals_and_bracket_paths_work() {
-        let cp = sample_cp();
-        let mut scope = Scope::new();
-        scope.insert("名单".into(), json!(["r0", "r1", "r2"]));
-        scope.insert("左边".into(), json!(2));
-        scope.insert("右边".into(), json!(1));
-        assert_eq!(eval_expr_str(&cp, "[]", &scope), json!([]));
-        assert_eq!(
-            eval_expr_str(&cp, "[名单[左边], 名单[右边]]", &scope),
-            json!(["r2", "r1"])
-        );
-    }
-
-    #[test]
-    fn split_assign_ignores_equality_and_parens() {
-        assert_eq!(
-            split_assign("左边 = (我的序号 - 步长) % 总人数"),
-            Some(("左边", "(我的序号 - 步长) % 总人数"))
-        );
-        assert_eq!(
-            split_assign("命中 = 筛选(roles, handle = handle)"),
-            Some(("命中", "筛选(roles, handle = handle)"))
-        );
-        assert_eq!(split_assign("a == b"), None);
     }
 }

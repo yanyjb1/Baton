@@ -1,4 +1,4 @@
-# English model-facing port of examples/polarization.score.yml (all features folded in:
+# English model-facing port of experiments/Polarization/polarization.score.yml (all features folded in:
 # posts, comments, replies, view, like/dislike, DM, unfollow, block).
 # Everything the model reads (prompts, action menus, stance labels, probe wording) is English.
 # DSL accepts Chinese (canonical), plain-English, and orchestral keyword sets interchangeably; this file mixes them.

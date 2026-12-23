@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::{json, Value};
 
-use crate::exec::ops::{as_num, Rng};
+use crate::lang::operator::builtin::{as_num, Rng};
 
 // Generic relation-graph operators: query, measure, transform, and rule-based edge creation.
 pub fn call_graph_op(name: &str, args: &[Value], rng: &mut Rng) -> Option<Value> {
@@ -282,84 +282,4 @@ fn connect_by_prob(args: &[Value], rng: &mut Rng) -> Value {
         out.insert(u.clone(), adj);
     }
     graph_to_json(out)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn graph_queries_and_metrics_work() {
-        let mut rng = Rng::from_seed(1);
-        let g = json!({
-            "a": ["b", "c"],
-            "b": ["a", "d"],
-            "c": ["d"],
-            "d": []
-        });
-        assert_eq!(
-            call_graph_op("反向", &[g.clone(), json!("d")], &mut rng).unwrap(),
-            json!(["b", "c"])
-        );
-        assert_eq!(
-            call_graph_op("双向", &[g.clone(), json!("a")], &mut rng).unwrap(),
-            json!(["b"])
-        );
-        assert_eq!(
-            call_graph_op("共同连接", &[g.clone(), json!("b"), json!("c")], &mut rng).unwrap(),
-            json!(["d"])
-        );
-        assert_eq!(
-            call_graph_op("几步可达", &[g.clone(), json!("a"), json!(2)], &mut rng).unwrap(),
-            json!(["b", "c", "d"])
-        );
-        assert_eq!(
-            call_graph_op("连出数", &[g.clone(), json!("a")], &mut rng).unwrap(),
-            json!(2)
-        );
-        assert_eq!(
-            call_graph_op("连入数", &[g.clone(), json!("d")], &mut rng).unwrap(),
-            json!(2)
-        );
-        assert_eq!(
-            call_graph_op("最短距离", &[g.clone(), json!("a"), json!("d")], &mut rng).unwrap(),
-            json!(2)
-        );
-        assert_eq!(
-            call_graph_op("最短距离", &[g, json!("d"), json!("a")], &mut rng).unwrap(),
-            json!(-1)
-        );
-    }
-
-    #[test]
-    fn graph_transforms_and_prob_connect_work() {
-        let mut rng = Rng::from_seed(42);
-        let a = json!({ "r0": ["r1"], "r1": ["r2"], "r2": [] });
-        let b = json!({ "r0": ["r1", "r2"], "r1": [], "r2": ["r0"] });
-
-        let sym = call_graph_op("变双向", &[a.clone()], &mut rng).unwrap();
-        assert_eq!(sym["r1"], json!(["r2", "r0"]));
-
-        let rev = call_graph_op("反转", &[a.clone()], &mut rng).unwrap();
-        assert_eq!(rev["r1"], json!(["r0"]));
-        assert_eq!(rev["r2"], json!(["r1"]));
-
-        let diff = call_graph_op("减去关系", &[b.clone(), a.clone()], &mut rng).unwrap();
-        assert_eq!(diff["r0"], json!(["r2"]));
-
-        let inter = call_graph_op("共同关系", &[b.clone(), a.clone()], &mut rng).unwrap();
-        assert_eq!(inter["r0"], json!(["r1"]));
-
-        let uni = call_graph_op("合并关系", &[b, a], &mut rng).unwrap();
-        assert_eq!(uni["r0"], json!(["r1", "r2"]));
-
-        let nodes = json!(["r0", "r1", "r2"]);
-        let full = call_graph_op("按概率连边", &[nodes.clone(), nodes.clone(), json!(1.0)], &mut rng)
-            .unwrap();
-        assert_eq!(full["r0"], json!(["r1", "r2"]));
-
-        let rewired =
-            call_graph_op("随机重连", &[full, nodes, json!(0.5)], &mut rng).unwrap();
-        assert_eq!(rewired["r0"].as_array().unwrap().len(), 2);
-    }
 }

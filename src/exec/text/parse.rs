@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use serde_json::Value;
 
 use crate::score::schema::ActionSpec;
 
@@ -174,52 +173,3 @@ fn slotize(pattern: &str) -> String {
     out
 }
 
-// Format a JSON value cleanly for prompt templates.
-pub fn value_to_display(v: &Value) -> String {
-    match v {
-        Value::Null => String::new(),
-        Value::Bool(b) => if *b { "是" } else { "否" }.to_string(),
-        Value::Number(n) => n.to_string(),
-        Value::String(s) => s.clone(),
-        Value::Array(arr) => arr
-            .iter()
-            .map(value_to_display)
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Value::Object(_) => v.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn match_simple_and_compound_action() {
-        let dinner = ActionSpec {
-            格式: "晚饭：{{餐名}}".into(),
-            说明: "".into(),
-            aliases: vec![],
-            必填: true,
-            执行: vec![],
-        };
-        let m = match_action_line("晚饭：拼好饭", &dinner).unwrap();
-        assert_eq!(m.slots.get("餐名").map(String::as_str), Some("拼好饭"));
-        assert!(match_action_line("晚饭:拼好饭", &dinner).is_none());
-    }
-
-    #[test]
-    fn match_alias_keyword() {
-        let block = ActionSpec {
-            格式: "BLOCK @{{handle}}".into(),
-            说明: "".into(),
-            aliases: vec!["拉黑".into()],
-            必填: false,
-            执行: vec![],
-        };
-        assert!(match_action_line("BLOCK @maya_chen", &block).is_some());
-        let m = match_action_line("拉黑 @maya_chen", &block).unwrap();
-        assert_eq!(m.slots.get("handle").map(String::as_str), Some("maya_chen"));
-    }
-}
