@@ -204,7 +204,7 @@ fn take_script_reply(
     None
 }
 
-// Fill required action formats with compact synthetic values; otherwise return PASS.
+// Fill required action formats with compact synthetic values; otherwise return an empty reply.
 fn default_mock_reply(score: &Score, action_order: &[String], role: &str, round: usize) -> String {
     let mut lines = Vec::new();
     for name in action_order {
@@ -214,11 +214,7 @@ fn default_mock_reply(score: &Score, action_order: &[String], role: &str, round:
             }
         }
     }
-    if lines.is_empty() {
-        "PASS".to_string()
-    } else {
-        lines.join("\n")
-    }
+    lines.join("\n")
 }
 
 fn render_mock_action(spec: &ActionSpec, role: &str, round: usize) -> String {
@@ -231,13 +227,8 @@ fn render_mock_action(spec: &ActionSpec, role: &str, round: usize) -> String {
             out.push_str(&rest[start..]);
             return out;
         };
-        let slot = after[..end].trim();
-        let fake = if slot.contains("id") || slot.contains("号") {
-            "P1".to_string()
-        } else {
-            format!("rehearsal {role} r{round}")
-        };
-        out.push_str(&fake);
+        let _slot = after[..end].trim();
+        out.push_str(&format!("mock_{role}_r{round}"));
         rest = &after[end + 2..];
     }
     out.push_str(rest);
