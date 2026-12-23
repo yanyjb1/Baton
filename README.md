@@ -56,8 +56,13 @@ Steps (18 generic keywords): `设`, `加`, `减`, `乘`, `除`, `取模`, `加�
 `重复`, `遍历`, `调用`, `记录`, `唤醒`, `探针`, `推进回合`, `结束`.
 
 Built-in pure operators: `加`, `减`, `乘`, `除`, `取模`, `限制范围`, `概率`, `随机小数`, `随机整数`,
-`选一个`, `洗牌`, `计数`, `取前`, `排序`, `包含`, `差集`, `拼接`, `取整`. Query helpers:
-`筛选(base, k = v, ...)` and `反向(关系.<name>, target)`.
+`选一个`, `洗牌`, `计数`, `取前`, `排序`, `包含`, `差集`, `拼接`, `取整`, `按比例分配`.
+Relation graph operators (`src/exec/graph.rs`):
+- Query: `反向` (who points to node), `双向` (mutual links), `共同连接` (shared targets), `几步可达` (reachable within k steps)
+- Measure: `连出数`, `连入数`, `最短距离` (-1 if unreachable)
+- Transform: `变双向` (make edges mutual), `反转` (reverse edge direction), `合并关系` (union), `共同关系` (intersection), `减去关系` (difference), `随机重连` (rewire edges with probability p)
+- Edge rule: `按概率连边(sources, targets, p)`
+Query helpers: `筛选(base, k = v, ...)` and `反向(关系.<name>, target)`.
 
 Each role's raw latest reply is kept in `roles.[name].最新` for free-text fallback. Wake targets
 settle in role-declaration order (not lexical name order). No hidden magic keys (`_关注`, ...):

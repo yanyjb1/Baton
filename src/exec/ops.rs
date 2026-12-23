@@ -194,6 +194,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             let v = args.first().and_then(as_num).unwrap_or(0.0);
             json!(v.floor() as i64)
         }
+        "按比例分配" => weighted_pool(args, rng),
         "拼接" => {
             let mut out = String::new();
             for a in args {
@@ -207,7 +208,80 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             }
             Value::String(out)
         }
-        _ => Value::Null,
+        other => crate::exec::graph::call_graph_op(other, args, rng).unwrap_or(Value::Null),
+    }
+}
+
+// Build a shuffled pool of `total` items matching the given weight map; remainder goes to `fallback` (or highest-weight key).
+fn weighted_pool(args: &[Value], rng: &mut Rng) -> Value {
+    let total = args.first().and_then(as_num).unwrap_or(0.0).floor().max(0.0) as usize;
+    let Some(weights) = args.get(1).and_then(Value::as_object) else {
+        return Value::Array(vec![]);
+    };
+    if total == 0 || weights.is_empty() {
+        return Value::Array(vec![]);
+    }
+    let sum: f64 = weights
+        .values()
+        .filter_map(as_num)
+        .filter(|w| *w > 0.0)
+        .sum();
+    if sum <= 0.0 {
+        return Value::Array(vec![]);
+    }
+    let mut counts: Vec<(String, usize)> = Vec::with_capacity(weights.len());
+    let mut used = 0usize;
+    let mut best_idx = 0usize;
+    let mut best_w = f64::NEG_INFINITY;
+    for (k, v) in weights {
+        let w = as_num(v).unwrap_or(0.0).max(0.0);
+        if w > best_w {
+            best_w = w;
+            best_idx = counts.len();
+        }
+        let n = ((total as f64) * (w / sum)).floor() as usize;
+        used += n;
+        counts.push((k.clone(), n));
+    }
+    let rem = total.saturating_sub(used);
+    if rem > 0 {
+        let fallback_key = args.get(2).and_then(scalar_key);
+        let idx = fallback_key
+            .and_then(|fk| counts.iter().position(|(k, _)| k == &fk))
+            .unwrap_or(best_idx);
+        counts[idx].1 += rem;
+    }
+    let mut pool = Vec::with_capacity(total);
+    for (k, n) in counts {
+        let val = parse_pool_key(&k);
+        for _ in 0..n {
+            pool.push(val.clone());
+        }
+    }
+    rng.shuffle(&mut pool);
+    Value::Array(pool)
+}
+
+fn scalar_key(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    }
+}
+
+fn parse_pool_key(k: &str) -> Value {
+    if let Ok(i) = k.parse::<i64>() {
+        json!(i)
+    } else if let Ok(f) = k.parse::<f64>() {
+        json!(f)
+    } else if k == "true" {
+        json!(true)
+    } else if k == "false" {
+        json!(false)
+    } else {
+        json!(k)
     }
 }
 
@@ -220,7 +294,7 @@ pub fn num_json(v: f64) -> Value {
     }
 }
 
-fn as_num(v: &Value) -> Option<f64> {
+pub(crate) fn as_num(v: &Value) -> Option<f64> {
     v.as_f64()
         .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
 }
@@ -286,5 +360,17 @@ mod tests {
         assert_eq!(call_builtin("除", &[json!(8), json!(2)], &mut rng), json!(4));
         assert_eq!(call_builtin("取模", &[json!(-1), json!(5)], &mut rng), json!(4));
         assert_eq!(call_builtin("加", &[json!("2"), json!("1")], &mut rng), json!(3));
+    }
+
+    #[test]
+    fn weighted_pool_respects_total_and_fallback() {
+        let mut rng = Rng::from_seed(42);
+        let weights = json!({ "-2": 0.1, "-1": 0.2, "0": 0.4, "1": 0.2, "2": 0.1 });
+        let out = call_builtin("按比例分配", &[json!(6), weights, json!(0)], &mut rng);
+        let arr = out.as_array().unwrap();
+        assert_eq!(arr.len(), 6);
+        assert_eq!(arr.iter().filter(|v| **v == json!(-1)).count(), 1);
+        assert_eq!(arr.iter().filter(|v| **v == json!(1)).count(), 1);
+        assert_eq!(arr.iter().filter(|v| **v == json!(0)).count(), 4);
     }
 }

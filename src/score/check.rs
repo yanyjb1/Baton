@@ -4,7 +4,16 @@ use serde_json::Value;
 
 use crate::score::schema::{Cond, Score, Step};
 
-const RNG_OPS: &[&str] = &["概率", "选一个", "洗牌", "随机小数", "随机整数"];
+const RNG_OPS: &[&str] = &[
+    "概率",
+    "选一个",
+    "洗牌",
+    "随机小数",
+    "随机整数",
+    "按比例分配",
+    "按概率连边",
+    "随机重连",
+];
 
 // Validate a parsed `.score.yml` statically before running.
 pub fn check_score(score: &Score) -> Vec<String> {

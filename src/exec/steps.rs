@@ -37,6 +37,21 @@ pub fn exec_mut_step(
                     .map(|v| resolve_value(cp, v, scope))
                     .unwrap_or(Value::Null)
             };
+            if s.目标.starts_with("关系.") {
+                let segs = parse_segments(cp, &s.目标, scope);
+                if segs.len() == 2 {
+                    diff_rel_graph(cp, &segs[1], &val, rel_log);
+                } else if segs.len() == 3 {
+                    let old_tos = cp
+                        .relations
+                        .get(&segs[1])
+                        .and_then(|g| g.get(&segs[2]))
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
+                    let new_tos = adj_str_list(&val);
+                    diff_adj(&segs[1], &segs[2], old_tos, &new_tos, rel_log);
+                }
+            }
             write_path(cp, &s.目标, val, scope);
         }
         Step::加(s) => {
@@ -194,6 +209,70 @@ fn push_rel_delta(
             to,
         });
     }
+}
+
+// Emit remove/add deltas when a whole `关系.<name>` graph is replaced via `设`.
+fn diff_rel_graph(
+    cp: &Checkpoint,
+    relation: &str,
+    next_val: &Value,
+    rel_log: &mut Vec<RelationDelta>,
+) {
+    let Some(next_map) = next_val.as_object() else {
+        return;
+    };
+    let empty = BTreeMap::new();
+    let old_graph = cp.relations.get(relation).unwrap_or(&empty);
+    for (from, old_tos) in old_graph {
+        let new_tos = next_map.get(from).map(adj_str_list).unwrap_or_default();
+        diff_adj(relation, from, old_tos, &new_tos, rel_log);
+    }
+    for (from, val) in next_map {
+        if old_graph.contains_key(from) {
+            continue;
+        }
+        let new_tos = adj_str_list(val);
+        diff_adj(relation, from, &[], &new_tos, rel_log);
+    }
+}
+
+fn diff_adj(
+    relation: &str,
+    from: &str,
+    old_tos: &[String],
+    new_tos: &[String],
+    rel_log: &mut Vec<RelationDelta>,
+) {
+    for t in old_tos {
+        if !new_tos.contains(t) {
+            rel_log.push(RelationDelta {
+                relation: relation.to_string(),
+                op: "remove",
+                from: from.to_string(),
+                to: json!(t),
+            });
+        }
+    }
+    for t in new_tos {
+        if !old_tos.contains(t) {
+            rel_log.push(RelationDelta {
+                relation: relation.to_string(),
+                op: "add",
+                from: from.to_string(),
+                to: json!(t),
+            });
+        }
+    }
+}
+
+fn adj_str_list(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 // Run a whole action-settlement block inline (no suspension allowed inside an action body).

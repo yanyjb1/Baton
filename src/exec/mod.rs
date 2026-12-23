@@ -1,3 +1,4 @@
+pub mod graph;
 pub mod ops;
 pub mod parse;
 pub mod steps;
