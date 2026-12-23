@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::engine::blocks::BlockTable;
+use crate::exec::expr::{eval_expr_str, truthy};
 use crate::exec::ops::{call_builtin, num_json};
 use crate::score::schema::{Cond, NewRecordStep, Score, Step};
 use crate::state::checkpoint::Checkpoint;
@@ -28,7 +29,9 @@ pub fn exec_mut_step(
 ) {
     match step {
         Step::设(s) => {
-            let val = if let Some(op) = &s.调用 {
+            let val = if let Some(expr) = &s.算 {
+                eval_expr_str(cp, expr, scope)
+            } else if let Some(op) = &s.调用 {
                 let args: Vec<Value> = s.参数.iter().map(|a| resolve_value(cp, a, scope)).collect();
                 call_builtin(op, &args, &mut cp.rng)
             } else {
@@ -348,32 +351,14 @@ pub fn exec_inline_block(
     }
 }
 
-// Evaluate a structured `Cond` from the schema (step-level `如果`).
+// Evaluate a step-level `Cond`: probability check (advances RNG) or expression string.
 pub fn eval_cond(cp: &mut Checkpoint, cond: &Cond, scope: &Scope) -> bool {
     match cond {
-        Cond::And { 且 } => 且.iter().all(|c| eval_cond(cp, c, scope)),
-        Cond::Or { 或 } => 或.iter().any(|c| eval_cond(cp, c, scope)),
-        Cond::Not { 非 } => !eval_cond(cp, 非, scope),
-        Cond::Exists { 存在 } => !read_path(cp, 存在, scope).is_null(),
         Cond::Prob { 概率 } => {
             let p = resolve_value(cp, 概率, scope).as_f64().unwrap_or(0.0);
             cp.rng.chance(p)
         }
-        Cond::Cmp { 左, 比较, 右 } => {
-            let lv = resolve_value(cp, 左, scope);
-            let rv = resolve_value(cp, 右, scope);
-            match 比较.as_str() {
-                "==" | "=" => lv == rv || as_num(&lv).zip(as_num(&rv)).is_some_and(|(a, b)| a == b),
-                "!=" => !(lv == rv || as_num(&lv).zip(as_num(&rv)).is_some_and(|(a, b)| a == b)),
-                "<" => as_num(&lv).zip(as_num(&rv)).is_some_and(|(a, b)| a < b),
-                "<=" => as_num(&lv).zip(as_num(&rv)).is_some_and(|(a, b)| a <= b),
-                ">" => as_num(&lv).zip(as_num(&rv)).is_some_and(|(a, b)| a > b),
-                ">=" => as_num(&lv).zip(as_num(&rv)).is_some_and(|(a, b)| a >= b),
-                "in" | "在" => rv.as_array().is_some_and(|arr| arr.contains(&lv)),
-                "不在" => rv.as_array().is_none_or(|arr| !arr.contains(&lv)),
-                _ => false,
-            }
-        }
+        Cond::Expr(expr) => truthy(&eval_expr_str(cp, expr, scope)),
     }
 }
 

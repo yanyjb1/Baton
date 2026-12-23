@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
+use crate::exec::expr::{collect_expr_calls, parse_expr};
 use crate::score::schema::{Cond, Score, Step};
 
 const RNG_OPS: &[&str] = &[
@@ -60,8 +61,11 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
         let loc = format!("{ctx}[{i}]");
         match step {
             Step::设(s) => {
-                if s.值.is_none() && s.调用.is_none() {
-                    errors.push(format!("{loc}: `设` 必须提供 `值` 或 `调用`"));
+                if s.值.is_none() && s.调用.is_none() && s.算.is_none() {
+                    errors.push(format!("{loc}: `设` 必须提供 `值`、`算` 或 `调用`"));
+                }
+                if let Some(expr) = &s.算 {
+                    check_expr_str(&loc, expr, errors);
                 }
                 if let Some(v) = &s.值 {
                     check_inline_rng(&loc, v, errors);
@@ -158,18 +162,25 @@ fn check_template_blocks(name: &str, body: &str, errors: &mut Vec<String>) {
 
 fn check_cond(loc: &str, cond: &Cond, errors: &mut Vec<String>) {
     match cond {
-        Cond::And { 且 } => 且.iter().for_each(|c| check_cond(loc, c, errors)),
-        Cond::Or { 或 } => 或.iter().for_each(|c| check_cond(loc, c, errors)),
-        Cond::Not { 非 } => check_cond(loc, 非, errors),
-        Cond::Exists { .. } | Cond::Prob { .. } => {}
-        Cond::Cmp { 左, 比较, 右 } => {
-            check_inline_rng(loc, 左, errors);
-            check_inline_rng(loc, 右, errors);
-            const OPS: &[&str] = &["==", "=", "!=", "<", "<=", ">", ">=", "in", "在", "不在"];
-            if !OPS.contains(&比较.as_str()) {
-                errors.push(format!("{loc}: 不支持的比较符 `{比较}`"));
+        Cond::Prob { .. } => {}
+        Cond::Expr(expr) => check_expr_str(loc, expr, errors),
+    }
+}
+
+fn check_expr_str(loc: &str, expr_str: &str, errors: &mut Vec<String>) {
+    match parse_expr(expr_str) {
+        Ok(ast) => {
+            let mut calls = Vec::new();
+            collect_expr_calls(&ast, &mut calls);
+            for func in calls {
+                if RNG_OPS.contains(&func.as_str()) {
+                    errors.push(format!(
+                        "{loc}: 随机算子 `{func}(...)` 不能在算式里内联调用（不会推进随机种子），请改用 `设.调用: {func}`"
+                    ));
+                }
             }
         }
+        Err(e) => errors.push(format!("{loc}: 算式 `{expr_str}` 语法错误: {e}")),
     }
 }
 

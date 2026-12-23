@@ -87,7 +87,22 @@ impl<'de> Deserialize<'de> for Step {
         let err =
             |e: serde_json::Error| serde::de::Error::custom(format!("步骤 `{k}` 格式错误: {e}"));
         match k.as_str() {
-            "设" => Ok(Step::设(serde_json::from_value(v.clone()).map_err(err)?)),
+            "设" => {
+                if let Some(s) = v.as_str() {
+                    let (lhs, rhs) = crate::exec::expr::split_assign(s).ok_or_else(|| {
+                        serde::de::Error::custom(format!("`设` 算式格式应为 `目标 = 表达式`: `{s}`"))
+                    })?;
+                    Ok(Step::设(SetStep {
+                        目标: lhs.to_string(),
+                        值: None,
+                        算: Some(rhs.to_string()),
+                        调用: None,
+                        参数: vec![],
+                    }))
+                } else {
+                    Ok(Step::设(serde_json::from_value(v.clone()).map_err(err)?))
+                }
+            }
             "加" => Ok(Step::加(serde_json::from_value(v.clone()).map_err(err)?)),
             "减" => Ok(Step::减(serde_json::from_value(v.clone()).map_err(err)?)),
             "乘" => Ok(Step::乘(serde_json::from_value(v.clone()).map_err(err)?)),
@@ -110,9 +125,30 @@ impl<'de> Deserialize<'de> for Step {
             "重复" => Ok(Step::重复(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "遍历" => Ok(Step::遍历(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
+            "遍历" => {
+                let Some(map) = v.as_object() else {
+                    return Err(serde::de::Error::custom(
+                        "`遍历` 格式应为 `{ 变量 in 来源: [步骤...] }`",
+                    ));
+                };
+                if map.len() != 1 {
+                    return Err(serde::de::Error::custom(
+                        "`遍历` 只能包含一个 `变量 in 来源` 键",
+                    ));
+                }
+                let (header, body) = map.iter().next().unwrap();
+                let Some((bind, src)) = header.split_once(" in ") else {
+                    return Err(serde::de::Error::custom(format!(
+                        "`遍历` 头缺少 ` in `: `{header}`"
+                    )));
+                };
+                let steps: Vec<Step> = serde_json::from_value(body.clone()).map_err(err)?;
+                Ok(Step::遍历(EachStep {
+                    来源: crate::state::paths::parse_source_str(src.trim()),
+                    记为: Some(bind.trim().to_string()),
+                    步骤: steps,
+                }))
+            }
             "调用" => Ok(Step::调用(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
@@ -141,6 +177,8 @@ pub struct SetStep {
     pub 目标: String,
     #[serde(default)]
     pub 值: Option<Value>,
+    #[serde(default)]
+    pub 算: Option<String>,
     #[serde(default)]
     pub 调用: Option<String>,
     #[serde(default)]
@@ -241,30 +279,12 @@ pub struct NextRoundSpec {
     pub 延续: BTreeMap<String, String>,
 }
 
-// Structured condition for step-level `如果`.
+// Condition for step-level `如果` and `移除`: either a probability check (advances RNG) or an expression string.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Cond {
-    And {
-        且: Vec<Cond>,
-    },
-    Or {
-        或: Vec<Cond>,
-    },
-    Not {
-        非: Box<Cond>,
-    },
-    Exists {
-        存在: String,
-    },
-    Prob {
-        概率: Value,
-    },
-    Cmp {
-        左: Value,
-        比较: String,
-        右: Value,
-    },
+    Prob { 概率: Value },
+    Expr(String),
 }
 
 impl Score {

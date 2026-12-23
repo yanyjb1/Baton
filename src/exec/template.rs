@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use crate::exec::expr::{eval_expr_str, truthy};
 use crate::exec::parse::value_to_display;
 use crate::score::schema::TemplateSpec;
 use crate::state::checkpoint::Checkpoint;
 use crate::state::paths::{
-    as_num, eval_call, parse_source_str, read_path, resolve_source, resolve_value, split_args,
-    Scope,
+    eval_call, parse_source_str, read_path, resolve_source, resolve_value, split_args, Scope,
 };
 
 const MAX_TEMPLATE_DEPTH: usize = 8;
@@ -219,69 +219,7 @@ fn eval_template_call(
     Some(rendered.trim_end_matches('\n').to_string())
 }
 
-// Evaluate an inline template condition string: `且`/`或`/`非`/`存在`/`在`/`不在`/comparisons.
+// Evaluate an inline template condition string via the shared expression parser.
 fn eval_cond_str(cp: &Checkpoint, cond: &str, scope: &Scope) -> bool {
-    let cond = cond.trim();
-    if cond.contains('或') {
-        return cond.split('或').any(|c| eval_cond_str(cp, c, scope));
-    }
-    if cond.contains('且') {
-        return cond.split('且').all(|c| eval_cond_str(cp, c, scope));
-    }
-    if let Some(inner) = cond.strip_prefix('非') {
-        return !eval_cond_str(cp, inner.trim(), scope);
-    }
-    if let Some(inner) = cond.strip_prefix("存在") {
-        return !read_path(cp, inner.trim(), scope).is_null();
-    }
-    for kw in ["不在", "在"] {
-        if let Some(pos) = cond.find(kw) {
-            let left = resolve_value(cp, &Value::String(cond[..pos].trim().to_string()), scope);
-            let right = resolve_value(
-                cp,
-                &Value::String(cond[pos + kw.len()..].trim().to_string()),
-                scope,
-            );
-            let hit = right.as_array().is_some_and(|a| a.contains(&left))
-                || right
-                    .as_object()
-                    .is_some_and(|m| m.contains_key(left.as_str().unwrap_or("")));
-            return if kw == "在" { hit } else { !hit };
-        }
-    }
-    for op in [">=", "<=", "!=", "==", ">", "<", "="] {
-        if let Some(pos) = cond.find(op) {
-            let lv = resolve_value(cp, &Value::String(cond[..pos].trim().to_string()), scope);
-            let rv = resolve_value(
-                cp,
-                &Value::String(cond[pos + op.len()..].trim().to_string()),
-                scope,
-            );
-            return compare(op, &lv, &rv);
-        }
-    }
-    truthy(&resolve_value(cp, &Value::String(cond.to_string()), scope))
-}
-
-fn compare(op: &str, lv: &Value, rv: &Value) -> bool {
-    match op {
-        "==" | "=" => lv == rv || as_num(lv).zip(as_num(rv)).is_some_and(|(a, b)| a == b),
-        "!=" => !(lv == rv || as_num(lv).zip(as_num(rv)).is_some_and(|(a, b)| a == b)),
-        ">" => as_num(lv).zip(as_num(rv)).is_some_and(|(a, b)| a > b),
-        ">=" => as_num(lv).zip(as_num(rv)).is_some_and(|(a, b)| a >= b),
-        "<" => as_num(lv).zip(as_num(rv)).is_some_and(|(a, b)| a < b),
-        "<=" => as_num(lv).zip(as_num(rv)).is_some_and(|(a, b)| a <= b),
-        _ => false,
-    }
-}
-
-fn truthy(v: &Value) -> bool {
-    match v {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|x| x != 0.0),
-        Value::String(s) => !s.is_empty(),
-        Value::Array(a) => !a.is_empty(),
-        Value::Object(o) => !o.is_empty(),
-    }
+    truthy(&eval_expr_str(cp, cond, scope))
 }
