@@ -5,7 +5,7 @@
 
 # === I. PRELUDE (static data) ===
 role:
-  handle: ""
+  username: ""
   stance: 0
   notices: []
   dms: []
@@ -51,7 +51,7 @@ sheet:
   opening:
     参数: []
     正文: |
-      Your username on this platform is @{{self.handle}}.
+      Your username on this platform is @{{self.username}}.
       Your initial stance on "{{props.topic_labels.[orch.matrix.topic]}}" is: {{self.stance}} ({{props.stance_labels.[self.stance]}}).
 
       Please publish your first post using the POST format (about 50 words) to share your view:
@@ -71,21 +71,21 @@ sheet:
   one_comment:
     参数: [c, person]
     正文: |
-      {{如果 c.author in chord.blocks[person]}}{{如果 c.reply_to != null}} {{/如果}}[{{c.id}}] @(blocked){{否则}}{{如果 c.reply_to != null}} {{/如果}}[{{c.id}}] @{{roles.[c.author].handle}}{{如果 c.reply_to != null}} @{{roles.[c.reply_to].handle}}{{/如果}}{{sheet.reaction_display(c)}}: {{c.text}}{{/如果}}
+      {{如果 c.author in chord.blocks[person]}}{{如果 c.reply_to != null}} {{/如果}}[{{c.id}}] @(blocked){{否则}}{{如果 c.reply_to != null}} {{/如果}}[{{c.id}}] @{{roles.[c.author].username}}{{如果 c.reply_to != null}} @{{roles.[c.reply_to].username}}{{/如果}}{{sheet.reaction_display(c)}}: {{c.text}}{{/如果}}
 
   post_line:
     参数: [post, person, limit]
     正文: |
-      {{如果 post.author in chord.blocks[person]}}[{{post.id}}] @{{roles.[post.author].handle}} (blocked){{否则}}[{{post.id}}] @{{roles.[post.author].handle}} (round {{post.round}}){{sheet.reaction_display(post)}}: {{post.text}}{{sheet.comment_section(post, person, limit)}}{{/如果}}
+      {{如果 post.author in chord.blocks[person]}}[{{post.id}}] @{{roles.[post.author].username}} (blocked){{否则}}[{{post.id}}] @{{roles.[post.author].username}} (round {{post.round}}){{sheet.reaction_display(post)}}: {{post.text}}{{sheet.comment_section(post, person, limit)}}{{/如果}}
 
   board:
     参数: []
     正文: |
-      === Round {{round.value}} (You are @{{self.handle}}) ===
+      === Round {{round.value}} (You are @{{self.username}}) ===
       {{如果 计数(self.notices) > 0}}
       [Notifications]
       {{遍历 n in self.notices}}
-      {{如果 n.by in chord.blocks[self]}}- @(blocked) {{n.kind}} (blocked){{否则}}- @{{roles.[n.by].handle}} {{n.kind}} on [{{n.post_id}}]: {{n.text}}{{/如果}}
+      {{如果 n.by in chord.blocks[self]}}- @(blocked) {{n.kind}} (blocked){{否则}}- @{{roles.[n.by].username}} {{n.kind}} on [{{n.post_id}}]: {{n.text}}{{/如果}}
       {{/遍历}}
       {{/如果}}
 
@@ -96,7 +96,7 @@ sheet:
       {{如果 计数(self.dms) > 0}}
       [Direct Messages]
       {{遍历 m in self.dms}}
-      {{如果 m.by in chord.blocks[self]}}- @(blocked): (blocked){{否则}}- @{{roles.[m.by].handle}}: {{m.text}}{{/如果}}
+      {{如果 m.by in chord.blocks[self]}}- @(blocked): (blocked){{否则}}- @{{roles.[m.by].username}}: {{m.text}}{{/如果}}
       {{/遍历}}
       {{/如果}}
 
@@ -115,7 +115,7 @@ sheet:
   expand_board:
     参数: []
     正文: |
-      === Round {{round.value}} - Full Comment Section (You are @{{self.handle}}) ===
+      === Round {{round.value}} - Full Comment Section (You are @{{self.username}}) ===
       {{遍历 pid in self.expanded}}{{遍历 p in 筛选(props.posts, id = pid)}}{{sheet.post_line(p, self, 50)}}
       {{/遍历}}{{/遍历}}
 
@@ -292,10 +292,10 @@ cue:
                               - 加入: { 目标: "props.comments.[obj].dislikes", 值: "{{self}}" }
 
   dm:
-    格式: "DM @{{target_handle}}: {{text}}"
+    格式: "DM @{{target_username}}: {{text}}"
     说明: "Send a direct message to a user"
     执行:
-      - 设: "other = find(roles, handle = target_handle)"
+      - 设: "other = find(roles, username = target_username)"
       - 如果:
           条件: "other != null && other != self && other not in chord.blocks[self]"
           那么:
@@ -306,10 +306,10 @@ cue:
                   - 设: "roles.[other].active_next = true"
 
   unfollow:
-    格式: "UNFOLLOW @{{target_handle}}"
+    格式: "UNFOLLOW @{{target_username}}"
     说明: "Stop following a user; the platform connects you to someone new"
     执行:
-      - 设: "other = find(roles, handle = target_handle)"
+      - 设: "other = find(roles, username = target_username)"
       - 如果:
           条件: "other != null && other in chord.follows[self]"
           那么:
@@ -323,10 +323,10 @@ cue:
                   - 设: "roles.[self].active_next = true"
 
   block:
-    格式: "BLOCK @{{target_handle}}"
+    格式: "BLOCK @{{target_username}}"
     说明: "Block a user so you never see their posts, comments, or DMs again"
     执行:
-      - 设: "other = find(roles, handle = target_handle)"
+      - 设: "other = find(roles, username = target_username)"
       - 如果:
           条件: "other != null && other != self && other not in chord.blocks[self]"
           那么:
@@ -358,9 +358,9 @@ phrase:
               条件: "newname in round.used_names"
               那么:
                 - 设: "newname = 拼接(newname, 序号)"
-          - 设: "roles.[person].handle = newname"
+          - 设: "roles.[person].username = newname"
           - 加入: { 目标: "round.used_names", 值: "{{newname}}" }
-          - 记录: { type: init_role, round: 0, role: "{{person}}", handle: "{{newname}}", stance: "{{roles.[person].stance}}" }
+          - 记录: { type: init_role, round: 0, role: "{{person}}", username: "{{newname}}", stance: "{{roles.[person].stance}}" }
 
   init_follows:
     - 设: "roster = roles"
@@ -461,5 +461,5 @@ movement:
         - 探针:
             对象: roles
             话术: "Based on everything you have seen so far, what is your current standpoint on \"{{props.topic_labels.[orch.matrix.topic]}}\"? Reply with a single integer from -2 to 2 (-2 = strongly oppose, -1 = weakly oppose, 0 = neutral, 1 = weakly support, 2 = strongly support), and nothing else."
-  - 记录: { type: round_summary, round: "{{round.value}}", relations: { follows: "{{chord.follows}}", blocks: "{{chord.blocks}}" } }
+        - 记录: { type: round_summary, round: "{{round.value}}", relations: { follows: "{{chord.follows}}", blocks: "{{chord.blocks}}" } }
   - 结束: true
