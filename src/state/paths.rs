@@ -72,7 +72,7 @@ pub fn read_path(cp: &Checkpoint, path: &str, scope: &Scope) -> Value {
     let rest = &segs[1..];
     // Each namespace arm returns a borrowed subtree and lets `descend_ref` walk the rest without cloning whole collections.
     match first {
-        "round" | "bar" | "phase" => {
+        "回合" | "round" | "bar" | "phase" => {
             if rest.first().map(String::as_str) == Some("value") {
                 return json!(cp.round);
             }
@@ -84,7 +84,7 @@ pub fn read_path(cp: &Checkpoint, path: &str, scope: &Scope) -> Value {
                 None => Value::Object(cp.round_vars.clone().into_iter().collect()),
             }
         }
-        "role" | "voice" | "self" => {
+        "角色" | "role" | "voice" | "self" => {
             if first == "self" && rest.is_empty() {
                 return scope.get("role").cloned().unwrap_or(Value::Null);
             }
@@ -180,7 +180,7 @@ pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Sco
         return;
     }
     match segs[0].as_str() {
-        "role" | "voice" | "self" => {
+        "角色" | "role" | "voice" | "self" => {
             if let Some(rname) = scope.get("role").and_then(Value::as_str).map(String::from) {
                 if let Some(root) = cp.roles.get_mut(&rname) {
                     set_nested(root, &segs[1..], value);
@@ -194,7 +194,7 @@ pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Sco
                 }
             }
         }
-        "round" | "bar" | "phase" => {
+        "回合" | "round" | "bar" | "phase" => {
             let mut root = Value::Object(cp.round_vars.clone().into_iter().collect());
             set_nested(&mut root, &segs[1..], value);
             if let Value::Object(map) = root {

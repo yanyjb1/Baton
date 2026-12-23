@@ -226,7 +226,7 @@ mod tests {
 
     fn sample_cp() -> Checkpoint {
         let score: Score = serde_yaml::from_str(
-            "role: { handle: '' }\n流程:\n  主流程: []\n",
+            "role: { handle: '' }\n大纲: []\n",
         )
         .unwrap();
         init_checkpoint(&score, 1, &["a".into(), "b".into()], BTreeMap::new())

@@ -12,9 +12,7 @@ impl BlockTable {
         let mut table = Self {
             blocks: BTreeMap::new(),
         };
-        for (name, steps) in &score.flows {
-            table.register(&format!("flow:{name}"), steps);
-        }
+        table.register("outline", &score.outline);
         for (name, steps) in &score.segments {
             table.register(&format!("seg:{name}"), steps);
         }

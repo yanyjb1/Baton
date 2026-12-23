@@ -20,8 +20,8 @@ const RNG_OPS: &[&str] = &[
 pub fn check_score(score: &Score) -> Vec<String> {
     let mut errors = Vec::new();
 
-    if !score.flows.contains_key("主流程") {
-        errors.push("缺少必需的流程入口: 流程.主流程".to_string());
+    if score.outline.is_empty() {
+        errors.push("缺少必需的大纲入口（大纲 / outline / movement 不能为空）".to_string());
     }
 
     // Every `{{动作.x}}` a template advertises must resolve to a declared action.
@@ -45,13 +45,11 @@ pub fn check_score(score: &Score) -> Vec<String> {
     }
 
     for (seg_name, steps) in &score.segments {
-        check_steps(&format!("乐段.{seg_name}"), steps, score, &mut errors);
+        check_steps(&format!("流程.{seg_name}"), steps, score, &mut errors);
     }
     check_segment_cycles(score, &mut errors);
 
-    for (flow_name, steps) in &score.flows {
-        check_steps(&format!("流程.{flow_name}"), steps, score, &mut errors);
-    }
+    check_steps("大纲", &score.outline, score, &mut errors);
 
     errors
 }
@@ -109,7 +107,7 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
             }
             Step::调用(seg) => {
                 if !score.segments.contains_key(seg) {
-                    errors.push(format!("{loc}: 调用了不存在的乐段 `{seg}`"));
+                    errors.push(format!("{loc}: 调用了不存在的流程 `{seg}`"));
                 }
             }
             Step::唤醒(w) => {
@@ -120,6 +118,14 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
                     if !score.actions.contains_key(act) {
                         errors.push(format!("{loc}: 结算顺序引用了不存在的动作 `{act}`"));
                     }
+                }
+            }
+            Step::说(s) => {
+                if s.对象.trim().is_empty() {
+                    errors.push(format!("{loc}: `说.对象` 不能为空"));
+                }
+                if s.内容.trim().is_empty() {
+                    errors.push(format!("{loc}: `说.内容` 不能为空"));
                 }
             }
             Step::探针(p) => {
@@ -238,7 +244,7 @@ fn check_segment_cycles(score: &Score, errors: &mut Vec<String>) {
         let mut stack = BTreeSet::new();
         let mut visited = BTreeSet::new();
         if dfs_cycle(name, score, &mut stack, &mut visited) {
-            errors.push(format!("乐段 `{name}` 存在递归调用，禁止递归"));
+            errors.push(format!("流程 `{name}` 存在递归调用，禁止递归"));
         }
     }
 }

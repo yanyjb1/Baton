@@ -147,7 +147,7 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
                     drain_logs(&out_buf, &mut logs, &mut unmatched_count, &mut missing_required_count, opts.verbose)?;
                 }
             }
-            Some("probe") => {}
+            Some("say") | Some("probe") => {}
             Some("next_round") => {
                 cp.round += 1;
                 max_steps = max_steps.max(500);

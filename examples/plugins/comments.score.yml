@@ -103,7 +103,7 @@ plugin:
                       - 加入: { 目标: "roles.[self].展开帖", 值: "{{原帖}}" }
                       - 设: "roles.[self].展开 = true"
 
-    乐段:
+    流程:
       刷新活跃:
         - 遍历:
             人 in roles:

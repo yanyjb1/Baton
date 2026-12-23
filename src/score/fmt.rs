@@ -3,7 +3,7 @@
 const LAYER_HEADERS: [&str; 3] = [
     "# === I. PRELUDE ===",
     "# === II. CADENZA ===",
-    "# === III. MOVEMENTS ===",
+    "# === III. MOVEMENT ===",
 ];
 
 #[derive(Debug)]
@@ -146,8 +146,8 @@ fn classify_key(key: &str) -> (usize, usize) {
         "物" | "object" | "props" => (0, 3),
         "模板" | "template" | "sheet" => (1, 0),
         "动作" | "action" | "cue" => (1, 1),
-        "乐段" | "segment" | "phrase" => (1, 2),
-        "流程" | "flow" | "movements" => (2, 0),
+        "流程" | "flow" | "phrase" => (1, 2),
+        "大纲" | "outline" | "movement" => (2, 0),
         _ => (3, 0),
     }
 }
@@ -166,9 +166,8 @@ mod tests {
     fn groups_layers_preserves_comments_and_is_idempotent() {
         let raw = r#"# file header
 
-流程:
-  主流程:
-    - 结束: true
+大纲:
+  - 结束: true
 
 # comment on action
 动作:
@@ -186,18 +185,18 @@ role:
         assert!(once.contains("# file header\n\n# === I. PRELUDE ===\nrole:"));
         assert!(once.contains("\n\n物:\n"));
         assert!(once.contains("\n\n\n# === II. CADENZA ===\n# comment on action\n动作:"));
-        assert!(once.contains("\n\n\n# === III. MOVEMENTS ===\n流程:"));
+        assert!(once.contains("\n\n\n# === III. MOVEMENT ===\n大纲:"));
         assert_eq!(format_score_yaml(&once), once);
     }
 
     #[test]
     fn supports_orchestral_aliases() {
-        let raw = "movements:\n  主流程: []\nprops:\n  x: 1\ncue:\n  a: {}\nvoice:\n  hp: 1\n";
+        let raw = "movement: []\nprops:\n  x: 1\ncue:\n  a: {}\nvoice:\n  hp: 1\n";
         let out = format_score_yaml(raw);
         let p_voice = out.find("voice:").unwrap();
         let p_props = out.find("props:").unwrap();
         let p_cue = out.find("cue:").unwrap();
-        let p_mov = out.find("movements:").unwrap();
+        let p_mov = out.find("movement:").unwrap();
         assert!(p_voice < p_props && p_props < p_cue && p_cue < p_mov);
     }
 }

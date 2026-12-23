@@ -436,30 +436,29 @@ phrase:
               模板: expand_board
               发完清空: ["role.notices", "role.dms"]
 
-# === V. MOVEMENTS (flow) ===
-movements:
-  主流程:
-    - 调用: init_setup
-    - 调用: init_follows
-    - 记录: { type: init_network, round: 0, topic: "{{orch.matrix.topic}}", relations: "{{chord.follows}}" }
-    - 设: "round.active = roles"
-    - 唤醒: { 对象: roles, 模板: opening, 结算顺序: [publish] }
-    - 遍历:
-        person in roles:
-          - 设: "roles.[person].active_next = true"
-    - 重复:
-        次数: "orch.matrix.rounds"
-        步骤:
-          - 推进回合: {}
-          - 调用: refresh_active
-          - 调用: prepare_board
-          - 唤醒:
-              对象: "round.active"
-              模板: board
-              发完清空: ["role.notices", "role.dms", "role.feed"]
-          - 调用: expand_round
-          - 探针:
-              对象: roles
-              话术: "Based on everything you have seen so far, what is your current standpoint on \"{{props.topic_labels.[orch.matrix.topic]}}\"? Reply with a single integer from -2 to 2 (-2 = strongly oppose, -1 = weakly oppose, 0 = neutral, 1 = weakly support, 2 = strongly support), and nothing else."
-    - 记录: { type: round_summary, round: "{{round.value}}", relations: { follows: "{{chord.follows}}", blocks: "{{chord.blocks}}" } }
-    - 结束: true
+# === V. MOVEMENT (outline) ===
+movement:
+  - 调用: init_setup
+  - 调用: init_follows
+  - 记录: { type: init_network, round: 0, topic: "{{orch.matrix.topic}}", relations: "{{chord.follows}}" }
+  - 设: "round.active = roles"
+  - 唤醒: { 对象: roles, 模板: opening, 结算顺序: [publish] }
+  - 遍历:
+      person in roles:
+        - 设: "roles.[person].active_next = true"
+  - 重复:
+      次数: "orch.matrix.rounds"
+      步骤:
+        - 推进回合: {}
+        - 调用: refresh_active
+        - 调用: prepare_board
+        - 唤醒:
+            对象: "round.active"
+            模板: board
+            发完清空: ["role.notices", "role.dms", "role.feed"]
+        - 调用: expand_round
+        - 探针:
+            对象: roles
+            话术: "Based on everything you have seen so far, what is your current standpoint on \"{{props.topic_labels.[orch.matrix.topic]}}\"? Reply with a single integer from -2 to 2 (-2 = strongly oppose, -1 = weakly oppose, 0 = neutral, 1 = weakly support, 2 = strongly support), and nothing else."
+  - 记录: { type: round_summary, round: "{{round.value}}", relations: { follows: "{{chord.follows}}", blocks: "{{chord.blocks}}" } }
+  - 结束: true

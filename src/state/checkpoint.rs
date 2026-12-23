@@ -99,7 +99,7 @@ pub fn init_checkpoint(
         round,
         rng: Rng::from_seed(seed),
         pc_stack: vec![Frame {
-            block_id: "flow:主流程".into(),
+            block_id: "outline".into(),
             step_idx: 0,
             loop_state: None,
             locals: BTreeMap::new(),

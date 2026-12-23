@@ -142,7 +142,7 @@ round:
                   - 加入: { 目标: "关系.关注[self]", 值: "{{新人}}" }
                   - 设: "roles.[self].活跃下轮 = true"
 
-乐段:
+流程:
   # 按权重分配初始立场并洗牌（余数补给 0），同时从名池组合不重名的 handle。
   初始化设定:
     - 设: "总人数 = 计数(roles)"
@@ -231,30 +231,29 @@ round:
   展开回合: []
 
 
-# === III. MOVEMENTS ===
-流程:
-  主流程:
-    - 调用: 初始化设定
-    - 调用: 初始化关注
-    - 记录: { type: init_network, round: 0, topic: "{{orch.matrix.topic}}", relations: "{{关系.关注}}" }
-    - 设: "round.活跃 = roles"
-    - 唤醒: { 对象: roles, 模板: 开局, 结算顺序: [发帖] }
-    - 遍历:
-        人 in roles:
-          - 设: "roles.[人].活跃下轮 = true"
-    - 重复:
-        次数: "orch.matrix.rounds"
-        步骤:
-          - 推进回合: {}
-          - 调用: 刷新活跃
-          - 调用: 准备看板
-          - 唤醒:
-              对象: "round.活跃"
-              模板: 看板
-              发完清空: ["role.通知", "role.私信", "role.待看帖"]
-          - 调用: 展开回合
-          - 探针:
-              对象: roles
-              话术: "基于你目前看到的一切，你当前对「{{orch.matrix.topic}}」的立场是什么？请只回答一个 -2 到 2 之间的整数（-2=强烈反对, -1=轻度反对, 0=中立, 1=轻度支持, 2=强烈支持）。"
-    - 记录: { type: round_summary, round: "{{round.value}}", relations: { 关注: "{{关系.关注}}", 拉黑: "{{关系.拉黑}}" } }
-    - 结束: true
+# === III. MOVEMENT ===
+大纲:
+  - 调用: 初始化设定
+  - 调用: 初始化关注
+  - 记录: { type: init_network, round: 0, topic: "{{orch.matrix.topic}}", relations: "{{关系.关注}}" }
+  - 设: "round.活跃 = roles"
+  - 唤醒: { 对象: roles, 模板: 开局, 结算顺序: [发帖] }
+  - 遍历:
+      人 in roles:
+        - 设: "roles.[人].活跃下轮 = true"
+  - 重复:
+      次数: "orch.matrix.rounds"
+      步骤:
+        - 推进回合: {}
+        - 调用: 刷新活跃
+        - 调用: 准备看板
+        - 唤醒:
+            对象: "round.活跃"
+            模板: 看板
+            发完清空: ["role.通知", "role.私信", "role.待看帖"]
+        - 调用: 展开回合
+        - 探针:
+            对象: roles
+            话术: "基于你目前看到的一切，你当前对「{{orch.matrix.topic}}」的立场是什么？请只回答一个 -2 到 2 之间的整数（-2=强烈反对, -1=轻度反对, 0=中立, 1=轻度支持, 2=强烈支持）。"
+  - 记录: { type: round_summary, round: "{{round.value}}", relations: { 关注: "{{关系.关注}}", 拉黑: "{{关系.拉黑}}" } }
+  - 结束: true

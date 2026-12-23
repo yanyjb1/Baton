@@ -441,6 +441,13 @@ pub(crate) fn advance(
                 )?;
                 return Ok(());
             }
+            Step::说(s) => {
+                let to = render_template(&score.templates, cp, &s.对象, &scope);
+                let text = render_template(&score.templates, cp, &s.内容, &scope);
+                cp.pc_stack[top_idx].step_idx += 1;
+                emit_call(out, "say", json!({ "to": to, "text": text }), Some(cp))?;
+                return Ok(());
+            }
             Step::探针(p) => {
                 let who: Vec<String> = resolve_source(cp, &p.对象, &scope)
                     .into_iter()

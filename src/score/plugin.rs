@@ -8,10 +8,10 @@ use serde_json::Value;
 
 use crate::score::schema::{ActionSpec, Score, Step, TemplateSpec};
 
-// Top-level plugin file shape: `plugin` (or `interlude`): { <name>: { ... } }.
+// Top-level plugin file shape: `插件` / `plugin` / `interlude`: { <name>: { ... } }.
 #[derive(Debug, Deserialize)]
 struct PluginFile {
-    #[serde(alias = "interlude")]
+    #[serde(alias = "插件", alias = "interlude")]
     plugin: BTreeMap<String, PluginPatch>,
 }
 
@@ -29,10 +29,10 @@ struct PluginPatch {
     templates: BTreeMap<String, TemplatePatch>,
     #[serde(default, rename = "动作", alias = "action", alias = "cue")]
     actions: BTreeMap<String, ActionPatch>,
-    #[serde(default, rename = "乐段", alias = "segment", alias = "phrase")]
+    #[serde(default, rename = "流程", alias = "flow", alias = "phrase")]
     segments: BTreeMap<String, Vec<Step>>,
-    #[serde(default, rename = "流程", alias = "flow", alias = "movements")]
-    flows: BTreeMap<String, Vec<Step>>,
+    #[serde(default, rename = "大纲", alias = "outline", alias = "movement")]
+    outline: Vec<Step>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,7 +84,7 @@ pub fn apply_plugins(score: &mut Score, score_path: &Path, enabled: &[String]) -
 pub fn merge_plugin_yaml(score: &mut Score, text: &str, expected_name: &str) -> Result<()> {
     let file: PluginFile = serde_yaml::from_str(text)?;
     let Some(patch) = file.plugin.get(expected_name) else {
-        bail!("插件文件里缺少 `plugin.{expected_name}` 或 `interlude.{expected_name}` 节点");
+        bail!("插件文件里缺少 `插件.{expected_name}` / `plugin.{expected_name}` / `interlude.{expected_name}` 节点");
     };
     merge_map_strict(&mut score.role, &patch.role, expected_name, "role")?;
     merge_map_strict(&mut score.round, &patch.round, expected_name, "round")?;
@@ -155,13 +155,7 @@ pub fn merge_plugin_yaml(score: &mut Score, text: &str, expected_name: &str) -> 
             .or_default()
             .extend(steps.clone());
     }
-    for (flow_name, steps) in &patch.flows {
-        score
-            .flows
-            .entry(flow_name.clone())
-            .or_default()
-            .extend(steps.clone());
-    }
+    score.outline.extend(patch.outline.clone());
     Ok(())
 }
 
@@ -222,9 +216,8 @@ role:
   吃晚饭:
     格式: "晚饭：{{餐名}}"
     执行: []
-流程:
-  主流程:
-    - 结束: true
+大纲:
+  - 结束: true
 "#;
         let plugin_yaml = r#"
 plugin:
@@ -244,9 +237,8 @@ plugin:
       买药:
         格式: "买药：{{药名}}"
         执行: []
-    流程:
-      主流程:
-        - 记录: { type: shop_done }
+    大纲:
+      - 记录: { type: shop_done }
 "#;
         let mut score = Score::from_yaml_str(base_yaml).unwrap();
         merge_plugin_yaml(&mut score, plugin_yaml, "shop").unwrap();
@@ -255,7 +247,7 @@ plugin:
         assert!(score.templates["晚间"].正文.contains("{{动作.买药}}"));
         assert_eq!(score.actions["吃晚饭"].执行.len(), 1);
         assert!(score.actions.contains_key("买药"));
-        assert_eq!(score.flows["主流程"].len(), 2);
+        assert_eq!(score.outline.len(), 2);
     }
 
     #[test]
@@ -280,9 +272,8 @@ cue:
     执行: []
 phrase:
   收尾: []
-movements:
-  主流程:
-    - 结束: true
+movement:
+  - 结束: true
 "#;
         let plugin_yaml = r#"
 interlude:
@@ -292,20 +283,19 @@ interlude:
     props:
       商品:
         红糖姜茶: { 价格: 22 }
-    movements:
-      主流程:
-        - 记录: { type: encore }
+    movement:
+      - 记录: { type: encore }
 "#;
         let mut score = Score::from_yaml_str(base_yaml).unwrap();
         merge_plugin_yaml(&mut score, plugin_yaml, "encore").unwrap();
         assert!(score.role.contains_key("vip"));
         assert!(score.objects["商品"].get("红糖姜茶").is_some());
-        assert_eq!(score.flows["主流程"].len(), 2);
+        assert_eq!(score.outline.len(), 2);
     }
 
     #[test]
     fn rejects_duplicate_role_field() {
-        let base_yaml = "role:\n  金钱: 100\n流程:\n  主流程: []\n";
+        let base_yaml = "role:\n  金钱: 100\n大纲: []\n";
         let plugin_yaml = "plugin:\n  bad:\n    role:\n      金钱: 200\n";
         let mut score = Score::from_yaml_str(base_yaml).unwrap();
         assert!(merge_plugin_yaml(&mut score, plugin_yaml, "bad").is_err());

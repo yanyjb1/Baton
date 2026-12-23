@@ -24,11 +24,11 @@ pub struct Score {
     #[serde(default, rename = "动作", alias = "action", alias = "cue")]
     pub actions: BTreeMap<String, ActionSpec>,
 
-    #[serde(default, rename = "乐段", alias = "segment", alias = "phrase")]
+    #[serde(default, rename = "流程", alias = "flow", alias = "phrase")]
     pub segments: BTreeMap<String, Vec<Step>>,
 
-    #[serde(rename = "流程", alias = "flow", alias = "movements")]
-    pub flows: BTreeMap<String, Vec<Step>>,
+    #[serde(rename = "大纲", alias = "outline", alias = "movement")]
+    pub outline: Vec<Step>,
 }
 
 // A named template with parameters and a body containing `{{...}}` placeholders and blocks.
@@ -68,6 +68,7 @@ pub enum Step {
     调用(String),
     记录(Value),
     唤醒(WakeStep),
+    说(SayStep),
     探针(ProbeStep),
     推进回合(Option<NextRoundSpec>),
     重问(RetryStep),
@@ -149,19 +150,22 @@ impl<'de> Deserialize<'de> for Step {
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
             "记录" | "log" => Ok(Step::记录(v.clone())),
-            "唤醒" | "wake" => Ok(Step::唤醒(
+            "唤醒" | "wake" | "downbeat" => Ok(Step::唤醒(
+                serde_json::from_value(v.clone()).map_err(err)?,
+            )),
+            "说" | "say" | "recite" => Ok(Step::说(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
             "探针" | "probe" | "listen" => Ok(Step::探针(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "推进回合" | "advance" | "next_bar" => Ok(Step::推进回合(
+            "推进回合" | "next_round" | "next_bar" => Ok(Step::推进回合(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "重问" | "retry" | "recall" => Ok(Step::重问(
+            "重问" | "retry" | "encore" => Ok(Step::重问(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "结束" | "end" | "fine" => Ok(Step::结束(
+            "结束" | "stop" | "fine" => Ok(Step::结束(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
             other => Err(serde::de::Error::custom(format!(
@@ -262,6 +266,18 @@ pub struct WakeStep {
     pub 结算顺序: Vec<String>,
     #[serde(default, alias = "clear")]
     pub 发完清空: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SayStep {
+    #[serde(default = "default_all", alias = "to")]
+    pub 对象: String,
+    #[serde(alias = "text", alias = "body", alias = "话术")]
+    pub 内容: String,
+}
+
+fn default_all() -> String {
+    "all".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
