@@ -27,7 +27,7 @@ struct PluginPatch {
     objects: BTreeMap<String, Value>,
     #[serde(default, rename = "模板", alias = "template", alias = "sheet")]
     templates: BTreeMap<String, TemplatePatch>,
-    #[serde(default, rename = "函数", alias = "function")]
+    #[serde(default, rename = "函数", alias = "function", alias = "passage")]
     funcs: BTreeMap<String, FuncSpec>,
     #[serde(default, rename = "动作", alias = "action", alias = "cue")]
     actions: BTreeMap<String, ActionPatch>,

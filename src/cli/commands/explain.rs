@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 
 use crate::cli::args::CliArgs;
-use crate::score::lexicon::explain::write_syntax;
+use crate::score::tools::explain::write_syntax;
 
 pub fn run(args: &CliArgs) -> Result<ExitCode> {
     let rendered = write_syntax(args.fmt_to)?;

@@ -4,7 +4,7 @@ use std::process::ExitCode;
 use anyhow::Result;
 
 use crate::cli::args::CliArgs;
-use crate::score::check::check_score_full;
+use crate::score::check::structural::check_score_full;
 use crate::score::loading::loader::load_score;
 
 pub fn run(args: &CliArgs) -> Result<ExitCode> {

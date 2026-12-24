@@ -2,8 +2,7 @@ use anyhow::{bail, Context, Result};
 
 use serde_json::{json, Value};
 
-use crate::engine::rehearsal::RehearsalOpts;
-use crate::score::lexicon::convert::Style;
+use crate::score::syntax::lexicon::Style;
 
 #[derive(Debug, Default)]
 pub struct CliArgs {
@@ -13,7 +12,13 @@ pub struct CliArgs {
     pub fmt_to: Option<Style>,
     pub show_types: bool,
     pub force: bool,
-    pub rehearsal: RehearsalOpts,
+    pub roles: usize,
+    pub rounds: usize,
+    pub seed: u64,
+    pub max_steps: Option<usize>,
+    pub params: std::collections::BTreeMap<String, Value>,
+    pub script_path: Option<String>,
+    pub verbose: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -60,12 +65,9 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
     let mut args = CliArgs {
         command,
         path,
-        rehearsal: RehearsalOpts {
-            roles: 6,
-            rounds: 2,
-            seed: 42,
-            ..Default::default()
-        },
+        roles: 6,
+        rounds: 2,
+        seed: 42,
         ..Default::default()
     };
     while i < argv.len() {
@@ -81,36 +83,33 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
             }
             "--roles" => {
                 let val = argv.get(i + 1).context("`--roles` requires a number")?;
-                args.rehearsal.roles = val.parse().context("invalid `--roles` value")?;
+                args.roles = val.parse().context("invalid `--roles` value")?;
                 i += 2;
             }
             "--rounds" => {
                 let val = argv.get(i + 1).context("`--rounds` requires a number")?;
-                args.rehearsal.rounds = val.parse().context("invalid `--rounds` value")?;
+                args.rounds = val.parse().context("invalid `--rounds` value")?;
                 i += 2;
             }
             "--seed" => {
                 let val = argv.get(i + 1).context("`--seed` requires a number")?;
-                args.rehearsal.seed = val.parse().context("invalid `--seed` value")?;
+                args.seed = val.parse().context("invalid `--seed` value")?;
                 i += 2;
             }
             "--max-steps" => {
                 let val = argv.get(i + 1).context("`--max-steps` requires a number")?;
-                args.rehearsal.max_steps =
-                    Some(val.parse().context("invalid `--max-steps` value")?);
+                args.max_steps = Some(val.parse().context("invalid `--max-steps` value")?);
                 i += 2;
             }
             "--param" => {
                 let val = argv.get(i + 1).context("`--param` requires `k=v`")?;
                 let (k, v) = val.split_once('=').context("`--param` expects `k=v`")?;
-                args.rehearsal
-                    .params
-                    .insert(k.trim().to_string(), parse_param_val(v.trim()));
+                args.params.insert(k.trim().to_string(), parse_param_val(v.trim()));
                 i += 2;
             }
             "--script" => {
                 let val = argv.get(i + 1).context("`--script` requires a file path")?;
-                args.rehearsal.script_path = Some(val.clone());
+                args.script_path = Some(val.clone());
                 i += 2;
             }
             "--to" => {
@@ -135,7 +134,7 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
                 i += 1;
             }
             "--verbose" => {
-                args.rehearsal.verbose = true;
+                args.verbose = true;
                 i += 1;
             }
             "--types" => {

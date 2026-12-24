@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::lang::core::parser::{parse_literal, split_args};
+use crate::score::syntax::expr::{parse_literal, split_args};
 
 // Top-level `.score.yml` specification with three reviewable layers: static data, functions, and flow.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,14 +29,7 @@ pub struct Score {
     #[serde(default, rename = "模板", alias = "template", alias = "sheet")]
     pub templates: BTreeMap<String, TemplateSpec>,
 
-    #[serde(
-        default,
-        rename = "函数",
-        alias = "func",
-        alias = "funcs",
-        alias = "function",
-        alias = "functions"
-    )]
+    #[serde(default, rename = "函数", alias = "function", alias = "passage")]
     pub funcs: BTreeMap<String, FuncSpec>,
 
     #[serde(default, rename = "动作", alias = "action", alias = "cue")]
@@ -128,7 +121,7 @@ impl<'de> Deserialize<'de> for Step {
             "设" | "set" => {
                 if let Some(s) = v.as_str() {
                     let (lhs, rhs) =
-                        crate::lang::core::parser::split_assign(s).ok_or_else(|| {
+                        crate::score::syntax::expr::split_assign(s).ok_or_else(|| {
                             serde::de::Error::custom(format!(
                                 "`设` 算式格式应为 `目标 = 表达式`: `{s}`"
                             ))
