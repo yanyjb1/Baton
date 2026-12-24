@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::score::schema::Score;
-use crate::score::syntax::lexicon::ROLE_FIELDS;
+use crate::score::syntax::lexicon::{namespace_root, ROLE_FIELDS};
 use crate::score::syntax::slot::{parse_format_slots, SlotKind};
 
 use super::path::static_segs;
@@ -23,18 +23,15 @@ pub(super) struct TypeEnv {
 impl TypeEnv {
     pub(super) fn from_score(score: &Score) -> (Self, Vec<String>) {
         let mut errors = Vec::new();
-        let mut param_fields = BTreeMap::new();
-        for (k, v) in &score.params {
-            param_fields.insert(k.clone(), infer_json(v));
-        }
+        let param_fields = score
+            .params
+            .iter()
+            .map(|(k, v)| (k.clone(), infer_json(v)))
+            .collect();
 
-        let mut role_fields = BTreeMap::new();
+        let mut role_fields: BTreeMap<String, Ty> = BTreeMap::new();
         for k in ROLE_FIELDS {
-            for spelling in
-                k.zh.split('|')
-                    .chain(k.en.split('|'))
-                    .chain(k.score.split('|'))
-            {
+            for spelling in k.aliases() {
                 role_fields.insert(spelling.to_string(), Ty::Str);
             }
         }
@@ -42,18 +39,17 @@ impl TypeEnv {
             role_fields.insert(k.clone(), infer_json(v));
         }
 
-        let mut round_fields = BTreeMap::new();
-        round_fields.insert("value".to_string(), Ty::Int);
+        let mut round_fields = BTreeMap::from([("value".to_string(), Ty::Int)]);
         for (k, v) in &score.round {
             round_fields.insert(k.clone(), infer_json(v));
         }
 
-        let mut objects = BTreeMap::new();
-        for (k, v) in &score.objects {
-            objects.insert(k.clone(), super::value::infer_object_root(v));
-        }
-
-        let relations: BTreeSet<String> = score.relations.keys().cloned().collect();
+        let objects = score
+            .objects
+            .iter()
+            .map(|(k, v)| (k.clone(), super::value::infer_object_root(v)))
+            .collect();
+        let relations = score.relations.keys().cloned().collect();
 
         let mut action_slots = BTreeMap::new();
         for (name, spec) in &score.actions {
@@ -61,40 +57,42 @@ impl TypeEnv {
             match parse_format_slots(&spec.格式) {
                 Ok(parsed) => {
                     for (slot_name, kind) in parsed {
-                        let ty = match kind {
-                            SlotKind::Str => Ty::Str,
-                            SlotKind::Int => Ty::Int,
-                            SlotKind::Float => Ty::Float,
-                            SlotKind::Bool => Ty::Bool,
-                        };
-                        slots.insert(slot_name, ty);
+                        slots.insert(slot_name, slot_kind_ty(kind));
                     }
                 }
-                Err(e) => {
-                    errors.push(format!("动作 `{name}` 格式错误: {e}"));
-                }
+                Err(e) => errors.push(format!("动作 `{name}` 格式错误: {e}")),
             }
             action_slots.insert(name.clone(), slots);
         }
 
-        let func_params: BTreeMap<String, Vec<String>> = score
+        let func_params = score
             .funcs
             .iter()
             .map(|(k, v)| (k.clone(), v.参数.clone()))
             .collect();
 
-        (
-            Self {
-                param_fields,
-                role_fields,
-                round_fields,
-                objects,
-                relations,
-                action_slots,
-                func_params,
-            },
-            errors,
-        )
+        let env = Self {
+            param_fields,
+            role_fields,
+            round_fields,
+            objects,
+            relations,
+            action_slots,
+            func_params,
+        };
+        (env, errors)
+    }
+
+    // Field table and key that a two-or-three segment write path refines.
+    fn target_field(&mut self, segs: &[String]) -> Option<(&mut BTreeMap<String, Ty>, String)> {
+        let root = namespace_root(segs.first()?)?;
+        match (root, segs.len()) {
+            ("回合", 2) => Some((&mut self.round_fields, segs[1].clone())),
+            ("角色", 2) => Some((&mut self.role_fields, segs[1].clone())),
+            ("roles", 3) => Some((&mut self.role_fields, segs[2].clone())),
+            ("物", 2) => Some((&mut self.objects, segs[1].clone())),
+            _ => None,
+        }
     }
 
     pub(super) fn record_write(&mut self, path: &str, ty: Ty) {
@@ -102,45 +100,11 @@ impl TypeEnv {
             return;
         }
         let segs = static_segs(path);
-        if segs.len() < 2 {
-            return;
-        }
-        match segs[0].as_str() {
-            "回合" | "round" | "bar" | "phase" => {
-                let k = &segs[1];
-                if segs.len() == 2 {
-                    self.round_fields
-                        .entry(k.clone())
-                        .and_modify(|cur| *cur = Ty::join(cur.clone(), ty.clone()))
-                        .or_insert(ty);
-                }
-            }
-            "角色" | "role" | "voice" | "self" => {
-                let k = &segs[1];
-                if segs.len() == 2 {
-                    self.role_fields
-                        .entry(k.clone())
-                        .and_modify(|cur| *cur = Ty::join(cur.clone(), ty.clone()))
-                        .or_insert(ty);
-                }
-            }
-            "roles" if segs.len() == 3 => {
-                let k = &segs[2];
-                self.role_fields
-                    .entry(k.clone())
-                    .and_modify(|cur| *cur = Ty::join(cur.clone(), ty.clone()))
-                    .or_insert(ty);
-            }
-            "物" | "props" | "object" => {
-                let k = &segs[1];
-                if segs.len() == 2 {
-                    self.objects
-                        .entry(k.clone())
-                        .and_modify(|cur| *cur = Ty::join(cur.clone(), ty.clone()))
-                        .or_insert(ty);
-                }
-            }
-            _ => {}
+        if let Some((fields, key)) = self.target_field(&segs) {
+            fields
+                .entry(key)
+                .and_modify(|cur| *cur = Ty::join(cur.clone(), ty.clone()))
+                .or_insert(ty);
         }
     }
 
@@ -149,50 +113,20 @@ impl TypeEnv {
             return;
         }
         let segs = static_segs(path);
-        if segs.len() < 2 {
-            return;
-        }
-        let refine_list = |cur: &mut Ty, elem: Ty| match cur {
-            Ty::List(inner) if matches!(**inner, Ty::Unknown) => {
-                *inner = Box::new(elem);
-            }
-            Ty::List(inner) => {
-                *inner = Box::new(Ty::join((**inner).clone(), elem));
-            }
-            _ => {}
-        };
-        match segs[0].as_str() {
-            "回合" | "round" | "bar" | "phase" if segs.len() == 2 => {
-                if let Some(cur) = self.round_fields.get_mut(&segs[1]) {
-                    refine_list(cur, elem_ty);
-                }
-            }
-            "角色" | "role" | "voice" | "self" if segs.len() == 2 => {
-                if let Some(cur) = self.role_fields.get_mut(&segs[1]) {
-                    refine_list(cur, elem_ty);
-                }
-            }
-            "roles" if segs.len() == 3 => {
-                if let Some(cur) = self.role_fields.get_mut(&segs[2]) {
-                    refine_list(cur, elem_ty);
-                }
-            }
-            "物" | "props" | "object" => {
-                if segs.len() == 2 {
-                    if let Some(cur) = self.objects.get_mut(&segs[1]) {
+        if is_record_field_push(&segs) {
+            if let Some(Ty::Dict(inner)) = self.objects.get_mut(&segs[1]) {
+                if let Ty::Record(fields) = inner.as_mut() {
+                    if let Some(cur) = fields.get_mut(&segs[3]) {
                         refine_list(cur, elem_ty);
                     }
-                } else if segs.len() == 4 {
-                    if let Some(Ty::Dict(inner)) = self.objects.get_mut(&segs[1]) {
-                        if let Ty::Record(fields) = inner.as_mut() {
-                            if let Some(cur) = fields.get_mut(&segs[3]) {
-                                refine_list(cur, elem_ty);
-                            }
-                        }
-                    }
                 }
             }
-            _ => {}
+            return;
+        }
+        if let Some((fields, key)) = self.target_field(&segs) {
+            if let Some(cur) = fields.get_mut(&key) {
+                refine_list(cur, elem_ty);
+            }
         }
     }
 
@@ -202,23 +136,7 @@ impl TypeEnv {
         let entry_ty = Ty::Dict(Box::new(Ty::Record(rec)));
         self.objects
             .entry(collection.to_string())
-            .and_modify(|cur| match cur {
-                Ty::Dict(inner) if matches!(**inner, Ty::Unknown) => {
-                    *cur = entry_ty.clone();
-                }
-                Ty::Dict(inner) => {
-                    if let (Ty::Record(old), Ty::Dict(new_inner)) = (inner.as_mut(), &entry_ty) {
-                        if let Ty::Record(new_fields) = new_inner.as_ref() {
-                            for (fk, fv) in new_fields {
-                                old.entry(fk.clone())
-                                    .and_modify(|ov| *ov = Ty::join(ov.clone(), fv.clone()))
-                                    .or_insert_with(|| fv.clone());
-                            }
-                        }
-                    }
-                }
-                _ => *cur = Ty::join(cur.clone(), entry_ty.clone()),
-            })
+            .and_modify(|cur| *cur = join_record(cur.clone(), &entry_ty))
             .or_insert(entry_ty);
     }
 
@@ -241,4 +159,49 @@ impl TypeEnv {
         }
         out
     }
+}
+
+fn slot_kind_ty(kind: SlotKind) -> Ty {
+    match kind {
+        SlotKind::Str => Ty::Str,
+        SlotKind::Int => Ty::Int,
+        SlotKind::Float => Ty::Float,
+        SlotKind::Bool => Ty::Bool,
+    }
+}
+
+// True for `物.<collection>.<record>.<field>` pushes, which target a nested record field.
+fn is_record_field_push(segs: &[String]) -> bool {
+    segs.len() == 4 && namespace_root(&segs[0]) == Some("物")
+}
+
+fn refine_list(cur: &mut Ty, elem: Ty) {
+    if let Ty::List(inner) = cur {
+        *inner = Box::new(if matches!(**inner, Ty::Unknown) {
+            elem
+        } else {
+            Ty::join((**inner).clone(), elem)
+        });
+    }
+}
+
+// Merge a new record shape into an existing collection entry type.
+fn join_record(cur: Ty, entry_ty: &Ty) -> Ty {
+    let (Ty::Dict(inner), Ty::Dict(new_inner)) = (&cur, entry_ty) else {
+        return Ty::join(cur, entry_ty.clone());
+    };
+    if matches!(**inner, Ty::Unknown) {
+        return entry_ty.clone();
+    }
+    let (Ty::Record(old), Ty::Record(new_fields)) = (inner.as_ref(), new_inner.as_ref()) else {
+        return cur;
+    };
+    let mut merged = old.clone();
+    for (fk, fv) in new_fields {
+        merged
+            .entry(fk.clone())
+            .and_modify(|ov| *ov = Ty::join(ov.clone(), fv.clone()))
+            .or_insert_with(|| fv.clone());
+    }
+    Ty::Dict(Box::new(Ty::Record(merged)))
 }

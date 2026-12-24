@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::score::syntax::expr::{BinOp, CallArg, Expr};
+use crate::score::syntax::path::is_local;
 
 use super::env::TypeEnv;
 use super::path::lookup_path;
@@ -14,45 +15,39 @@ pub(super) fn apply_narrowing(
     else_locals: &mut BTreeMap<String, Ty>,
 ) {
     match cond {
-        Expr::Call { name, args } if name == "存在" || name == "exists" => {
+        Expr::Call { name, args }
+            if crate::score::syntax::lexicon::QUERY_FUNCS[2].matches(name) =>
+        {
             if let Some(CallArg::Expr(Expr::Path(p))) = args.first() {
-                if !p.contains('.') && !p.contains('[') {
-                    let cur = lookup_path(p, env, then_locals);
-                    then_locals.insert(p.clone(), cur.non_null());
-                    else_locals.insert(p.clone(), Ty::Null);
-                }
+                narrow_present(p, env, then_locals, else_locals);
             }
         }
-        Expr::Binary {
-            op: BinOp::Ne,
-            lhs,
-            rhs,
-        } => {
+        Expr::Binary { op, lhs, rhs } if matches!(op, BinOp::Ne | BinOp::Eq) => {
             if let (Expr::Path(p), Expr::Null) | (Expr::Null, Expr::Path(p)) =
                 (lhs.as_ref(), rhs.as_ref())
             {
-                if !p.contains('.') && !p.contains('[') {
-                    let cur = lookup_path(p, env, then_locals);
-                    then_locals.insert(p.clone(), cur.non_null());
-                    else_locals.insert(p.clone(), Ty::Null);
-                }
-            }
-        }
-        Expr::Binary {
-            op: BinOp::Eq,
-            lhs,
-            rhs,
-        } => {
-            if let (Expr::Path(p), Expr::Null) | (Expr::Null, Expr::Path(p)) =
-                (lhs.as_ref(), rhs.as_ref())
-            {
-                if !p.contains('.') && !p.contains('[') {
-                    let cur = lookup_path(p, env, else_locals);
-                    then_locals.insert(p.clone(), Ty::Null);
-                    else_locals.insert(p.clone(), cur.non_null());
+                if *op == BinOp::Ne {
+                    narrow_present(p, env, then_locals, else_locals);
+                } else {
+                    narrow_present(p, env, else_locals, then_locals);
                 }
             }
         }
         _ => {}
     }
+}
+
+// Mark `p` non-null in the branch `present` and null in the sibling branch.
+fn narrow_present(
+    p: &str,
+    env: &TypeEnv,
+    present: &mut BTreeMap<String, Ty>,
+    absent: &mut BTreeMap<String, Ty>,
+) {
+    if !is_local(p) {
+        return;
+    }
+    let cur = lookup_path(p, env, present);
+    present.insert(p.to_string(), cur.non_null());
+    absent.insert(p.to_string(), Ty::Null);
 }

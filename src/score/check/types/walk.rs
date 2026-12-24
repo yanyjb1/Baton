@@ -1,7 +1,10 @@
 // Walking step trees twice: first to accumulate writes into the environment, then to verify with it.
 use std::collections::BTreeMap;
 
+use crate::score::ast::step;
 use crate::score::schema::{Cond, Step};
+use crate::score::syntax::expr::{parse_call, parse_expr};
+use crate::score::syntax::path::is_local;
 
 use super::env::TypeEnv;
 use super::infer::{infer_expr, infer_source_elem};
@@ -10,76 +13,178 @@ use super::path::lookup_path;
 use super::value::infer_data_json_env;
 use super::Ty;
 
+// Locals each nested branch block runs under; unused branches mirror the current locals.
+struct Branches {
+    then: BTreeMap<String, Ty>,
+    else_: BTreeMap<String, Ty>,
+    body: BTreeMap<String, Ty>,
+}
+
+fn infer_set_rhs(
+    s: &crate::score::schema::SetStep,
+    env: &TypeEnv,
+    locals: &BTreeMap<String, Ty>,
+    loc: &str,
+    errors: &mut Vec<String>,
+) -> Ty {
+    if let Some(expr) = &s.算 {
+        parse_expr(expr)
+            .map(|ast| infer_expr(&ast, env, locals, loc, errors))
+            .unwrap_or(Ty::Unknown)
+    } else {
+        s.值
+            .as_ref()
+            .map(|v| infer_data_json_env(v, env, locals, errors))
+            .unwrap_or(Ty::Null)
+    }
+}
+
+// Bind `序号` plus an optional loop variable into a copy of the current locals.
+fn loop_locals(
+    locals: &BTreeMap<String, Ty>,
+    bind: Option<&String>,
+    elem: Ty,
+) -> BTreeMap<String, Ty> {
+    let mut sub = locals.clone();
+    sub.insert("序号".to_string(), Ty::Int);
+    if let Some(b) = bind {
+        sub.insert(b.clone(), elem);
+    }
+    sub
+}
+
+// `collect` selects the env-accumulating first pass; otherwise the verification pass runs.
+fn walk(
+    env: &mut TypeEnv,
+    collect: bool,
+    ctx: &str,
+    steps: &[Step],
+    locals: &mut BTreeMap<String, Ty>,
+    errors: &mut Vec<String>,
+) {
+    for (i, step) in steps.iter().enumerate() {
+        let loc = format!("{ctx}[{i}]");
+        let branches = visit_step(env, collect, step, &loc, locals, errors);
+        for (branch, kids) in step::children(step) {
+            let mut sub = match branch {
+                step::Branch::Then => branches.then.clone(),
+                step::Branch::Else => branches.else_.clone(),
+                step::Branch::Body => branches.body.clone(),
+            };
+            walk(
+                env,
+                collect,
+                &format!("{loc}.{}", branch.loc()),
+                kids,
+                &mut sub,
+                errors,
+            );
+        }
+    }
+}
+
+// Type one step in place and return the locals for its nested blocks.
+fn visit_step(
+    env: &mut TypeEnv,
+    collect: bool,
+    step: &Step,
+    loc: &str,
+    locals: &mut BTreeMap<String, Ty>,
+    errors: &mut Vec<String>,
+) -> Branches {
+    let same = locals.clone();
+    let report_loc = if collect { "" } else { loc };
+    let mut branches = Branches {
+        then: same.clone(),
+        else_: same.clone(),
+        body: same.clone(),
+    };
+    match step {
+        Step::设(s) => {
+            let ty = infer_set_rhs(s, env, locals, report_loc, errors);
+            if is_local(&s.目标) {
+                locals.insert(s.目标.clone(), ty);
+            } else if collect {
+                env.record_write(&s.目标, ty);
+            }
+        }
+        Step::加入(s) if collect => {
+            let elem = infer_data_json_env(&s.值, env, locals, errors);
+            if is_local(&s.目标) {
+                if let Some(Ty::List(inner)) = locals.get_mut(&s.目标) {
+                    if matches!(**inner, Ty::Unknown) {
+                        *inner = Box::new(elem);
+                    } else if !matches!(elem, Ty::Unknown) {
+                        *inner = Box::new(Ty::join((**inner).clone(), elem));
+                    }
+                }
+            } else {
+                env.record_push(&s.目标, elem);
+            }
+        }
+        Step::新建(s) => {
+            if collect {
+                let fields: BTreeMap<String, Ty> = s
+                    .字段
+                    .iter()
+                    .map(|(k, v)| (k.clone(), infer_data_json_env(v, env, locals, errors)))
+                    .collect();
+                env.record_new(&s.集合, &fields);
+            }
+            if let Some(bind) = &s.记为 {
+                locals.insert(bind.clone(), Ty::Str);
+            }
+        }
+        Step::遍历(s) => {
+            let elem = infer_source_elem(&s.来源, env, locals, report_loc, errors);
+            branches.body = loop_locals(&same, s.记为.as_ref(), elem);
+        }
+        Step::重复(_) => {
+            branches.body = loop_locals(&same, None, Ty::Unknown);
+        }
+        Step::如果(s) if !collect => {
+            if let Cond::Expr(expr_str) = &s.条件 {
+                if let Ok(ast) = parse_expr(expr_str) {
+                    let _ = infer_expr(&ast, env, locals, loc, errors);
+                    let (mut t, mut e) = (same.clone(), same.clone());
+                    apply_narrowing(&ast, env, &mut t, &mut e);
+                    branches.then = t;
+                    branches.else_ = e;
+                }
+            }
+        }
+        Step::移除(s) if !collect => {
+            if let Some(Cond::Expr(expr_str)) = &s.条件 {
+                if let Ok(ast) = parse_expr(expr_str) {
+                    let elem = match lookup_path(&s.目标, env, locals) {
+                        Ty::List(e) => *e,
+                        _ => Ty::Unknown,
+                    };
+                    let mut sub = locals.clone();
+                    sub.insert("项".to_string(), elem);
+                    let _ = infer_expr(&ast, env, &sub, loc, errors);
+                }
+            }
+        }
+        Step::调用(target) if !collect => {
+            if parse_call(target).ok().flatten().is_some() {
+                if let Ok(ast) = parse_expr(target) {
+                    let _ = infer_expr(&ast, env, locals, loc, errors);
+                }
+            }
+        }
+        _ => {}
+    }
+    branches
+}
+
 pub(super) fn collect_env_steps(
     steps: &[Step],
     env: &mut TypeEnv,
     locals: &mut BTreeMap<String, Ty>,
     errors: &mut Vec<String>,
 ) {
-    for step in steps {
-        match step {
-            Step::设(s) => {
-                let ty = if let Some(expr) = &s.算 {
-                    crate::score::syntax::expr::parse_expr(expr)
-                        .map(|e| infer_expr(&e, env, locals, "", errors))
-                        .unwrap_or(Ty::Unknown)
-                } else {
-                    s.值
-                        .as_ref()
-                        .map(|v| infer_data_json_env(v, env, locals, errors))
-                        .unwrap_or(Ty::Null)
-                };
-                if !s.目标.contains('.') && !s.目标.contains('[') {
-                    locals.insert(s.目标.clone(), ty);
-                } else {
-                    env.record_write(&s.目标, ty);
-                }
-            }
-            Step::加入(s) => {
-                let elem = infer_data_json_env(&s.值, env, locals, errors);
-                if !s.目标.contains('.') && !s.目标.contains('[') {
-                    if let Some(Ty::List(inner)) = locals.get_mut(&s.目标) {
-                        if matches!(**inner, Ty::Unknown) {
-                            *inner = Box::new(elem);
-                        } else if !matches!(elem, Ty::Unknown) {
-                            *inner = Box::new(Ty::join((**inner).clone(), elem));
-                        }
-                    }
-                } else {
-                    env.record_push(&s.目标, elem);
-                }
-            }
-            Step::新建(s) => {
-                let mut fields = BTreeMap::new();
-                for (k, v) in &s.字段 {
-                    fields.insert(k.clone(), infer_data_json_env(v, env, locals, errors));
-                }
-                env.record_new(&s.集合, &fields);
-                if let Some(bind) = &s.记为 {
-                    locals.insert(bind.clone(), Ty::Str);
-                }
-            }
-            Step::遍历(s) => {
-                let elem = infer_source_elem(&s.来源, env, locals, "", errors);
-                let mut sub = locals.clone();
-                sub.insert("序号".to_string(), Ty::Int);
-                if let Some(bind) = &s.记为 {
-                    sub.insert(bind.clone(), elem);
-                }
-                collect_env_steps(&s.步骤, env, &mut sub, errors);
-            }
-            Step::重复(s) => {
-                let mut sub = locals.clone();
-                sub.insert("序号".to_string(), Ty::Int);
-                collect_env_steps(&s.步骤, env, &mut sub, errors);
-            }
-            Step::如果(s) => {
-                collect_env_steps(&s.那么, env, &mut locals.clone(), errors);
-                collect_env_steps(&s.否则, env, &mut locals.clone(), errors);
-            }
-            _ => {}
-        }
-    }
+    walk(env, true, "", steps, locals, errors);
 }
 
 pub(super) fn check_steps_types(
@@ -89,89 +194,6 @@ pub(super) fn check_steps_types(
     locals: &mut BTreeMap<String, Ty>,
     errors: &mut Vec<String>,
 ) {
-    for (i, step) in steps.iter().enumerate() {
-        let loc = format!("{ctx}[{i}]");
-        match step {
-            Step::设(s) => {
-                let rhs_ty = if let Some(expr) = &s.算 {
-                    match crate::score::syntax::expr::parse_expr(expr) {
-                        Ok(ast) => infer_expr(&ast, env, locals, &loc, errors),
-                        Err(_) => Ty::Unknown,
-                    }
-                } else {
-                    s.值
-                        .as_ref()
-                        .map(|v| infer_data_json_env(v, env, locals, errors))
-                        .unwrap_or(Ty::Null)
-                };
-                if !s.目标.contains('.') && !s.目标.contains('[') {
-                    locals.insert(s.目标.clone(), rhs_ty);
-                }
-            }
-            Step::如果(s) => {
-                let (mut then_locals, mut else_locals) = (locals.clone(), locals.clone());
-                if let Cond::Expr(expr_str) = &s.条件 {
-                    if let Ok(ast) = crate::score::syntax::expr::parse_expr(expr_str) {
-                        let _ = infer_expr(&ast, env, locals, &loc, errors);
-                        apply_narrowing(&ast, env, &mut then_locals, &mut else_locals);
-                    }
-                }
-                check_steps_types(
-                    &format!("{loc}.那么"),
-                    &s.那么,
-                    env,
-                    &mut then_locals,
-                    errors,
-                );
-                check_steps_types(
-                    &format!("{loc}.否则"),
-                    &s.否则,
-                    env,
-                    &mut else_locals,
-                    errors,
-                );
-            }
-            Step::移除(s) => {
-                if let Some(Cond::Expr(expr_str)) = &s.条件 {
-                    if let Ok(ast) = crate::score::syntax::expr::parse_expr(expr_str) {
-                        let elem = match lookup_path(&s.目标, env, locals) {
-                            Ty::List(e) => *e,
-                            _ => Ty::Unknown,
-                        };
-                        let mut sub = locals.clone();
-                        sub.insert("项".to_string(), elem);
-                        let _ = infer_expr(&ast, env, &sub, &loc, errors);
-                    }
-                }
-            }
-            Step::重复(s) => {
-                let mut sub = locals.clone();
-                sub.insert("序号".to_string(), Ty::Int);
-                check_steps_types(&format!("{loc}.步骤"), &s.步骤, env, &mut sub, errors);
-            }
-            Step::遍历(s) => {
-                let elem = infer_source_elem(&s.来源, env, locals, &loc, errors);
-                let mut sub = locals.clone();
-                sub.insert("序号".to_string(), Ty::Int);
-                if let Some(bind) = &s.记为 {
-                    sub.insert(bind.clone(), elem);
-                }
-                check_steps_types(&format!("{loc}.步骤"), &s.步骤, env, &mut sub, errors);
-            }
-            Step::新建(s) => {
-                if let Some(bind) = &s.记为 {
-                    locals.insert(bind.clone(), Ty::Str);
-                }
-            }
-            Step::调用(target) => {
-                let t = target.trim();
-                if t.contains('(') && t.ends_with(')') {
-                    if let Ok(ast) = crate::score::syntax::expr::parse_expr(t) {
-                        let _ = infer_expr(&ast, env, locals, &loc, errors);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
+    let mut scratch = env.clone();
+    walk(&mut scratch, false, ctx, steps, locals, errors);
 }

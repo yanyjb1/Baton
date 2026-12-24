@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::machine::ops::value::str_list;
 use crate::machine::state::checkpoint::Checkpoint;
-use crate::score::syntax::lexicon::resolve_role_field;
+use crate::score::syntax::lexicon::{namespace_root, resolve_role_field};
 
 // Scope holds merged local-frame bindings (`role`, loop vars, action slots).
 pub type Scope = BTreeMap<String, Value>;
@@ -19,8 +19,8 @@ pub fn read_segs(cp: &Checkpoint, segs: &[String], scope: &Scope) -> Value {
     let rest = &segs[1..];
 
     // Each namespace arm returns a borrowed subtree and lets `descend_ref` walk the rest without cloning whole collections.
-    match first {
-        "回合" | "round" | "bar" | "phase" => {
+    match namespace_root(first) {
+        Some("回合") => {
             if rest.first().map(String::as_str) == Some("value") {
                 return json!(cp.round);
             }
@@ -32,17 +32,20 @@ pub fn read_segs(cp: &Checkpoint, segs: &[String], scope: &Scope) -> Value {
                 None => Value::Object(cp.round_vars.clone().into_iter().collect()),
             }
         }
-        "角色" | "role" | "voice" | "self" => {
+        Some("角色") => {
             if first == "self" && rest.is_empty() {
                 return scope.get("role").cloned().unwrap_or(Value::Null);
             }
-            let name = scope.get("role").and_then(Value::as_str);
-            match name.and_then(|n| cp.roles.get(n)) {
+            match scope
+                .get("role")
+                .and_then(Value::as_str)
+                .and_then(|n| cp.roles.get(n))
+            {
                 Some(v) => descend_role_ref(v, rest),
                 None => Value::Null,
             }
         }
-        "roles" => {
+        Some("roles") => {
             if rest.is_empty() {
                 return Value::Array(cp.ordered_roles().into_iter().map(|k| json!(k)).collect());
             }
@@ -51,30 +54,27 @@ pub fn read_segs(cp: &Checkpoint, segs: &[String], scope: &Scope) -> Value {
                 None => Value::Null,
             }
         }
-        "物" | "props" | "object" => match rest.split_first() {
+        Some("物") => match rest.split_first() {
             Some((k, tail)) => match cp.objects.get(k) {
                 Some(v) => descend_ref(v, tail),
                 None => Value::Null,
             },
             None => Value::Object(cp.objects.clone().into_iter().collect()),
         },
-        "关系" | "chord" | "relation" => match rest.split_first() {
+        Some("关系") => match rest.split_first() {
             Some((rel, tail)) => match cp.relations.get(rel) {
-                Some(graph) => {
-                    if tail.is_empty() {
-                        serde_json::to_value(graph).unwrap_or(Value::Null)
-                    } else {
-                        match graph.get(&tail[0]) {
-                            Some(adj) => descend_ref(&json!(adj), &tail[1..]),
-                            None => Value::Null,
-                        }
-                    }
+                Some(graph) if tail.is_empty() => {
+                    serde_json::to_value(graph).unwrap_or(Value::Null)
                 }
+                Some(graph) => match graph.get(&tail[0]) {
+                    Some(adj) => descend_ref(&json!(adj), &tail[1..]),
+                    None => Value::Null,
+                },
                 None => Value::Null,
             },
             None => serde_json::to_value(&cp.relations).unwrap_or(Value::Null),
         },
-        "matrix" | "orch" => {
+        Some("matrix" | "orch") => {
             let sub = if first == "orch" && rest.first().map(String::as_str) == Some("matrix") {
                 &rest[1..]
             } else {
@@ -88,7 +88,7 @@ pub fn read_segs(cp: &Checkpoint, segs: &[String], scope: &Scope) -> Value {
                 None => Value::Object(cp.params.clone().into_iter().collect()),
             }
         }
-        other => match scope.get(other) {
+        _ => match scope.get(first) {
             Some(lv) if !rest.is_empty() && lv.is_string() => {
                 let rname = lv.as_str().unwrap();
                 if cp.roles.contains_key(rname) {
@@ -138,31 +138,27 @@ pub fn write_segs(cp: &mut Checkpoint, segs: &[String], value: Value, scope: &mu
     if segs.is_empty() {
         return;
     }
-    match segs[0].as_str() {
-        "角色" | "role" | "voice" | "self" => {
+    let root = segs[0].as_str();
+    match namespace_root(root) {
+        Some("角色") => {
             if let Some(rname) = scope.get("role").and_then(Value::as_str).map(String::from) {
                 if let Some(root) = cp.roles.get_mut(&rname) {
                     set_nested(root, &role_field_segs(&segs[1..]), value);
                 }
             }
         }
-        "roles" => {
+        Some("roles") => {
             if let Some(name) = segs.get(1) {
                 if let Some(root) = cp.roles.get_mut(name) {
                     set_nested(root, &role_field_segs(&segs[2..]), value);
                 }
             }
         }
-        "回合" | "round" | "bar" | "phase" => {
-            write_into_map(&mut cp.round_vars, &segs[1..], value);
-        }
-        "物" | "props" | "object" => {
-            write_into_map(&mut cp.objects, &segs[1..], value);
-        }
-        "关系" | "chord" | "relation" => {
+        Some("回合") => write_into_map(&mut cp.round_vars, &segs[1..], value),
+        Some("物") => write_into_map(&mut cp.objects, &segs[1..], value),
+        Some("关系") => {
             if segs.len() >= 2 {
-                let rel = segs[1].clone();
-                let graph = cp.relations.entry(rel).or_default();
+                let graph = cp.relations.entry(segs[1].clone()).or_default();
                 if segs.len() == 2 {
                     if let Value::Object(map) = value {
                         graph.clear();
@@ -171,15 +167,14 @@ pub fn write_segs(cp: &mut Checkpoint, segs: &[String], value: Value, scope: &mu
                         }
                     }
                 } else {
-                    let from = segs[2].clone();
-                    graph.insert(from, str_list(&value));
+                    graph.insert(segs[2].clone(), str_list(&value));
                 }
             }
         }
-        other => {
+        _ => {
             if segs.len() == 1 {
-                scope.insert(other.to_string(), value);
-            } else if let Some(existing) = scope.get_mut(other) {
+                scope.insert(root.to_string(), value);
+            } else if let Some(existing) = scope.get_mut(root) {
                 set_nested(existing, &segs[1..], value);
             }
         }
@@ -217,12 +212,12 @@ fn role_field_segs(segs: &[String]) -> Vec<String> {
 }
 
 fn set_nested(root: &mut Value, segs: &[String], value: Value) {
-    if segs.is_empty() {
+    let Some((last, parents)) = segs.split_last() else {
         *root = value;
         return;
-    }
+    };
     let mut cur = root;
-    for s in &segs[..segs.len() - 1] {
+    for s in parents {
         if !cur.is_object() {
             *cur = Value::Object(Default::default());
         }
@@ -235,9 +230,7 @@ fn set_nested(root: &mut Value, segs: &[String], value: Value) {
     if !cur.is_object() {
         *cur = Value::Object(Default::default());
     }
-    cur.as_object_mut()
-        .unwrap()
-        .insert(segs[segs.len() - 1].clone(), value);
+    cur.as_object_mut().unwrap().insert(last.clone(), value);
 }
 
 fn deref_local(cp: &Checkpoint, id: &str) -> Value {

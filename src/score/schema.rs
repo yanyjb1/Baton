@@ -117,8 +117,12 @@ impl<'de> Deserialize<'de> for Step {
         let (k, v) = obj.iter().next().unwrap();
         let err =
             |e: serde_json::Error| serde::de::Error::custom(format!("步骤 `{k}` 格式错误: {e}"));
-        match k.as_str() {
-            "设" | "set" => {
+        let kw = crate::score::syntax::lexicon::STEP_KEYS
+            .iter()
+            .find(|kw| kw.matches(k))
+            .ok_or_else(|| serde::de::Error::custom(format!("未知步骤关键字 `{k}`")))?;
+        match kw.zh {
+            "设" => {
                 if let Some(s) = v.as_str() {
                     let (lhs, rhs) =
                         crate::score::syntax::expr::split_assign(s).ok_or_else(|| {
@@ -135,22 +139,7 @@ impl<'de> Deserialize<'de> for Step {
                     Ok(Step::设(serde_json::from_value(v.clone()).map_err(err)?))
                 }
             }
-            "加入" | "add" => Ok(Step::加入(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "移除" | "remove" => Ok(Step::移除(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "新建" | "create" => Ok(Step::新建(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "如果" | "if" => Ok(Step::如果(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "重复" | "repeat" => Ok(Step::重复(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "遍历" | "each" => {
+            "遍历" => {
                 let Some(map) = v.as_object() else {
                     return Err(serde::de::Error::custom(
                         "`遍历` 格式应为 `{ 变量 in 来源: [步骤...] }`",
@@ -174,31 +163,42 @@ impl<'de> Deserialize<'de> for Step {
                     步骤: steps,
                 }))
             }
-            "调用" | "call" => Ok(Step::调用(
+            "记录" => Ok(Step::记录(v.clone())),
+            "加入" => Ok(Step::加入(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "记录" | "log" => Ok(Step::记录(v.clone())),
-            "唤醒" | "wake" | "downbeat" => Ok(Step::唤醒(
+            "移除" => Ok(Step::移除(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "说" | "say" | "recite" => {
-                Ok(Step::说(serde_json::from_value(v.clone()).map_err(err)?))
-            }
-            "探针" | "probe" | "listen" => Ok(Step::探针(
+            "新建" => Ok(Step::新建(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "推进回合" | "next_round" | "next_bar" => Ok(Step::推进回合(
+            "如果" => Ok(Step::如果(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "重问" | "retry" | "encore" => Ok(Step::重问(
+            "重复" => Ok(Step::重复(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "结束" | "stop" | "fine" => Ok(Step::结束(
+            "调用" => Ok(Step::调用(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            other => Err(serde::de::Error::custom(format!(
-                "未知步骤关键字 `{other}`"
-            ))),
+            "唤醒" => Ok(Step::唤醒(
+                serde_json::from_value(v.clone()).map_err(err)?,
+            )),
+            "说" => Ok(Step::说(serde_json::from_value(v.clone()).map_err(err)?)),
+            "探针" => Ok(Step::探针(
+                serde_json::from_value(v.clone()).map_err(err)?,
+            )),
+            "推进回合" => Ok(Step::推进回合(
+                serde_json::from_value(v.clone()).map_err(err)?,
+            )),
+            "重问" => Ok(Step::重问(
+                serde_json::from_value(v.clone()).map_err(err)?,
+            )),
+            "结束" => Ok(Step::结束(
+                serde_json::from_value(v.clone()).map_err(err)?,
+            )),
+            _ => unreachable!("STEP_KEYS covers every step variant"),
         }
     }
 }

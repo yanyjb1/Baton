@@ -1,6 +1,5 @@
 // Recursive-descent parser turning a token stream into an `Expr`, plus the top-level `parse_expr` entry.
-// The entry is memoized: every caller (static check and runtime both) shares one parsed tree per
-// distinct expression string, so a given expression is parsed once and reused, never re-tokenized per round.
+// The entry is memoized so every caller shares one parsed tree per distinct expression string.
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -51,116 +50,81 @@ impl Parser {
         t
     }
 
-    fn parse_or(&mut self) -> Result<Expr, String> {
-        let mut lhs = self.parse_and()?;
-        while self.peek() == Some(&Tok::Or) {
+    // Left-associative binary level: parse operands with `sub` while `op` recognizes the token.
+    fn parse_level(
+        &mut self,
+        sub: fn(&mut Self) -> Result<Expr, String>,
+        op: fn(&Tok) -> Option<BinOp>,
+    ) -> Result<Expr, String> {
+        let mut lhs = sub(self)?;
+        while let Some(bin) = self.peek().and_then(op) {
             self.next();
-            let rhs = self.parse_and()?;
+            let rhs = sub(self)?;
             lhs = Expr::Binary {
-                op: BinOp::Or,
+                op: bin,
                 lhs: Box::new(lhs),
                 rhs: Box::new(rhs),
             };
         }
         Ok(lhs)
+    }
+
+    fn parse_or(&mut self) -> Result<Expr, String> {
+        self.parse_level(Self::parse_and, |t| match t {
+            Tok::Or => Some(BinOp::Or),
+            _ => None,
+        })
     }
 
     fn parse_and(&mut self) -> Result<Expr, String> {
-        let mut lhs = self.parse_cmp()?;
-        while self.peek() == Some(&Tok::And) {
-            self.next();
-            let rhs = self.parse_cmp()?;
-            lhs = Expr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
-        }
-        Ok(lhs)
+        self.parse_level(Self::parse_cmp, |t| match t {
+            Tok::And => Some(BinOp::And),
+            _ => None,
+        })
     }
 
     fn parse_cmp(&mut self) -> Result<Expr, String> {
-        let mut lhs = self.parse_add()?;
-        loop {
-            let op = match self.peek() {
-                Some(Tok::Eq) | Some(Tok::Assign) => BinOp::Eq,
-                Some(Tok::Ne) => BinOp::Ne,
-                Some(Tok::Lt) => BinOp::Lt,
-                Some(Tok::Le) => BinOp::Le,
-                Some(Tok::Gt) => BinOp::Gt,
-                Some(Tok::Ge) => BinOp::Ge,
-                Some(Tok::In) => BinOp::In,
-                Some(Tok::NotIn) => BinOp::NotIn,
-                _ => break,
-            };
-            self.next();
-            let rhs = self.parse_add()?;
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
-        }
-        Ok(lhs)
+        self.parse_level(Self::parse_add, |t| match t {
+            Tok::Eq | Tok::Assign => Some(BinOp::Eq),
+            Tok::Ne => Some(BinOp::Ne),
+            Tok::Lt => Some(BinOp::Lt),
+            Tok::Le => Some(BinOp::Le),
+            Tok::Gt => Some(BinOp::Gt),
+            Tok::Ge => Some(BinOp::Ge),
+            Tok::In => Some(BinOp::In),
+            Tok::NotIn => Some(BinOp::NotIn),
+            _ => None,
+        })
     }
 
     fn parse_add(&mut self) -> Result<Expr, String> {
-        let mut lhs = self.parse_mul()?;
-        loop {
-            let op = match self.peek() {
-                Some(Tok::Plus) => BinOp::Add,
-                Some(Tok::Minus) => BinOp::Sub,
-                _ => break,
-            };
-            self.next();
-            let rhs = self.parse_mul()?;
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
-        }
-        Ok(lhs)
+        self.parse_level(Self::parse_mul, |t| match t {
+            Tok::Plus => Some(BinOp::Add),
+            Tok::Minus => Some(BinOp::Sub),
+            _ => None,
+        })
     }
 
     fn parse_mul(&mut self) -> Result<Expr, String> {
-        let mut lhs = self.parse_unary()?;
-        loop {
-            let op = match self.peek() {
-                Some(Tok::Star) => BinOp::Mul,
-                Some(Tok::Slash) => BinOp::Div,
-                Some(Tok::Percent) => BinOp::Mod,
-                _ => break,
-            };
-            self.next();
-            let rhs = self.parse_unary()?;
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
-        }
-        Ok(lhs)
+        self.parse_level(Self::parse_unary, |t| match t {
+            Tok::Star => Some(BinOp::Mul),
+            Tok::Slash => Some(BinOp::Div),
+            Tok::Percent => Some(BinOp::Mod),
+            _ => None,
+        })
     }
 
     fn parse_unary(&mut self) -> Result<Expr, String> {
-        match self.peek() {
-            Some(Tok::Not) => {
-                self.next();
-                Ok(Expr::Unary {
-                    op: UnaryOp::Not,
-                    rhs: Box::new(self.parse_unary()?),
-                })
-            }
-            Some(Tok::Minus) => {
-                self.next();
-                Ok(Expr::Unary {
-                    op: UnaryOp::Neg,
-                    rhs: Box::new(self.parse_unary()?),
-                })
-            }
-            _ => self.parse_pow(),
-        }
+        let op = match self.peek() {
+            Some(Tok::Not) => UnaryOp::Not,
+            Some(Tok::Minus) => UnaryOp::Neg,
+            _ => return self.parse_pow(),
+        };
+        self.next();
+        Ok(Expr::Unary {
+            op,
+            rhs: Box::new(self.parse_unary()?),
+        })
     }
 
     fn parse_pow(&mut self) -> Result<Expr, String> {
@@ -188,19 +152,16 @@ impl Parser {
             }
             Some(Tok::LBracket) => {
                 let mut items = Vec::new();
-                if self.peek() != Some(&Tok::RBracket) {
-                    loop {
-                        items.push(self.parse_or()?);
-                        match self.next() {
-                            Some(Tok::Comma) => continue,
-                            Some(Tok::RBracket) => break,
-                            other => {
-                                return Err(format!("列表缺少 `,` 或 `]`，实际: `{other:?}`"));
-                            }
-                        }
+                if self.next() == Some(Tok::RBracket) {
+                    return Ok(Expr::List(items));
+                }
+                loop {
+                    items.push(self.parse_or()?);
+                    match self.next() {
+                        Some(Tok::Comma) => continue,
+                        Some(Tok::RBracket) => break,
+                        other => return Err(format!("列表缺少 `,` 或 `]`，实际: `{other:?}`")),
                     }
-                } else {
-                    self.next();
                 }
                 Ok(Expr::List(items))
             }
@@ -247,5 +208,17 @@ impl Parser {
             }
         }
         Ok(args)
+    }
+}
+
+// Parse a bare call expression `name(args)`, yielding None when `target` is not call-shaped.
+pub fn parse_call(target: &str) -> Result<Option<(String, Vec<CallArg>)>, String> {
+    let t = target.trim();
+    if !t.contains('(') || !t.ends_with(')') {
+        return Ok(None);
+    }
+    match parse_expr(t)? {
+        Expr::Call { name, args } => Ok(Some((name, args))),
+        _ => Ok(None),
     }
 }

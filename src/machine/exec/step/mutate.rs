@@ -1,12 +1,11 @@
-// Non-suspending step execution (set/push/remove/create) and whole action-body inline execution,
-// emitting relation-edge deltas without touching checkpoint edge state.
+// Non-suspending step execution: mutation primitives plus the one inline interpreter shared by
+// action settlement and function bodies. Emits relation deltas without touching checkpoint edges.
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
 use crate::machine::eval::path::{read_path, segments, write_path, Scope};
-use crate::machine::eval::source::{resolve_data_value, resolve_source};
-use crate::machine::exec::block::BlockTable;
+use crate::machine::eval::source::{resolve_data_value, resolve_source, resolve_value};
 use crate::machine::exec::step::cond::eval_cond;
 use crate::machine::exec::step::func::{eval_expr_str_mut_score, exec_func_call_step};
 use crate::machine::ops::value::{as_num, str_list};
@@ -22,6 +21,74 @@ pub struct RelationDelta {
     pub to: Value,
 }
 
+// Run steps inline until done; `allow_segments` controls whether `调用` may target a flow segment.
+pub fn exec_inline_steps(
+    score: &Score,
+    cp: &mut Checkpoint,
+    steps: &[Step],
+    scope: &mut Scope,
+    rel_log: &mut Vec<RelationDelta>,
+    allow_segments: bool,
+) -> Result<(), String> {
+    for step in steps {
+        match step {
+            Step::如果(s) => {
+                let branch = if eval_cond(cp, &s.条件, scope)? {
+                    &s.那么
+                } else {
+                    &s.否则
+                };
+                exec_inline_steps(score, cp, branch, scope, rel_log, allow_segments)?;
+            }
+            Step::重复(s) => {
+                let max = as_num(&resolve_value(cp, &s.次数, scope))
+                    .unwrap_or(0.0)
+                    .max(0.0) as usize;
+                for idx in 0..max {
+                    scope.insert("序号".into(), json!(idx));
+                    exec_inline_steps(score, cp, &s.步骤, scope, rel_log, allow_segments)?;
+                }
+            }
+            Step::遍历(s) => {
+                let items = resolve_source(cp, &s.来源, scope);
+                let bind = s.记为.clone().unwrap_or_else(|| "项".into());
+                for (idx, item) in items.into_iter().enumerate() {
+                    scope.insert("序号".into(), json!(idx));
+                    scope.insert(bind.clone(), item);
+                    exec_inline_steps(score, cp, &s.步骤, scope, rel_log, allow_segments)?;
+                }
+            }
+            Step::调用(target) => {
+                if !exec_func_call_step(score, cp, target, scope, rel_log)? {
+                    let seg = score
+                        .segments
+                        .get(target)
+                        .filter(|_| allow_segments)
+                        .ok_or_else(|| format!("函数内不能调用流程 `{target}`"))?;
+                    exec_inline_steps(score, cp, seg, scope, rel_log, allow_segments)?;
+                }
+            }
+            other => exec_mut_step(score, cp, other, scope, rel_log)?,
+        }
+    }
+    Ok(())
+}
+
+// Run one action's `执行` block inline with `{role, slots}` bound into `scope`.
+pub fn exec_action(
+    score: &Score,
+    cp: &mut Checkpoint,
+    act_name: &str,
+    scope: &mut Scope,
+    rel_log: &mut Vec<RelationDelta>,
+) -> Result<(), String> {
+    let spec = score
+        .actions
+        .get(act_name)
+        .ok_or_else(|| format!("未知动作 `{act_name}`"))?;
+    exec_inline_steps(score, cp, &spec.执行, scope, rel_log, true)
+}
+
 // Execute a non-suspending step: assignment, arithmetic, list/relation edit, or record creation.
 pub fn exec_mut_step(
     score: &Score,
@@ -31,89 +98,112 @@ pub fn exec_mut_step(
     rel_log: &mut Vec<RelationDelta>,
 ) -> Result<(), String> {
     match step {
-        Step::设(s) => {
-            let val = if let Some(expr) = &s.算 {
-                eval_expr_str_mut_score(score, cp, expr, scope, rel_log)?
-            } else {
-                s.值
-                    .as_ref()
-                    .map(|v| resolve_data_value(cp, v, scope))
-                    .unwrap_or(Value::Null)
-            };
-            if is_rel_path(&s.目标) {
-                let segs = segments(cp, &s.目标, scope);
-                if segs.len() == 2 {
-                    diff_rel_graph(cp, &segs[1], &val, rel_log);
-                } else if segs.len() == 3 {
-                    let old_tos = cp
-                        .relations
-                        .get(&segs[1])
-                        .and_then(|g| g.get(&segs[2]))
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]);
-                    let new_tos = str_list(&val);
-                    diff_adj(&segs[1], &segs[2], old_tos, &new_tos, rel_log);
-                }
-            }
-            write_path(cp, &s.目标, val, scope);
-        }
-        Step::加入(s) => {
-            let item = resolve_data_value(cp, &s.值, scope);
-            let mut arr = read_path(cp, &s.目标, scope)
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            // Deduplicate edges automatically when pushing into a `关系.*` adjacency list.
-            if is_rel_path(&s.目标) {
-                if !arr.contains(&item) {
-                    arr.push(item.clone());
-                    push_rel_delta(cp, &s.目标, "add", item, scope, rel_log);
-                }
-            } else {
-                arr.push(item);
-            }
-            write_path(cp, &s.目标, Value::Array(arr), scope);
-        }
-        Step::移除(s) => {
-            let mut arr = read_path(cp, &s.目标, scope)
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            let mut removed = Vec::new();
-            if let Some(cond) = &s.条件 {
-                let mut kept = Vec::new();
-                for item in arr {
-                    let mut sub = scope.clone();
-                    sub.insert("项".into(), item.clone());
-                    if eval_cond(cp, cond, &sub)? {
-                        removed.push(item);
-                    } else {
-                        kept.push(item);
-                    }
-                }
-                arr = kept;
-            } else if let Some(target_v) = &s.值 {
-                let rm = resolve_data_value(cp, target_v, scope);
-                let mut kept = Vec::new();
-                for item in arr {
-                    if item == rm {
-                        removed.push(item);
-                    } else {
-                        kept.push(item);
-                    }
-                }
-                arr = kept;
-            }
-            if is_rel_path(&s.目标) {
-                for item in removed {
-                    push_rel_delta(cp, &s.目标, "remove", item, scope, rel_log);
-                }
-            }
-            write_path(cp, &s.目标, Value::Array(arr), scope);
-        }
+        Step::设(s) => exec_set(score, cp, s, scope, rel_log)?,
+        Step::加入(s) => exec_push(cp, s, scope, rel_log),
+        Step::移除(s) => exec_remove(cp, s, scope, rel_log)?,
         Step::新建(s) => create_record(cp, s, scope),
         _ => {}
     }
+    Ok(())
+}
+
+fn exec_set(
+    score: &Score,
+    cp: &mut Checkpoint,
+    s: &crate::score::schema::SetStep,
+    scope: &mut Scope,
+    rel_log: &mut Vec<RelationDelta>,
+) -> Result<(), String> {
+    let val = if let Some(expr) = &s.算 {
+        eval_expr_str_mut_score(score, cp, expr, scope, rel_log)?
+    } else {
+        s.值
+            .as_ref()
+            .map(|v| resolve_data_value(cp, v, scope))
+            .unwrap_or(Value::Null)
+    };
+    if is_rel_path(&s.目标) {
+        let segs = segments(cp, &s.目标, scope);
+        if segs.len() == 2 {
+            diff_rel_graph(cp, &segs[1], &val, rel_log);
+        } else if segs.len() == 3 {
+            let old_tos = cp
+                .relations
+                .get(&segs[1])
+                .and_then(|g| g.get(&segs[2]))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let new_tos = str_list(&val);
+            diff_adj(&segs[1], &segs[2], old_tos, &new_tos, rel_log);
+        }
+    }
+    write_path(cp, &s.目标, val, scope);
+    Ok(())
+}
+
+fn exec_push(
+    cp: &mut Checkpoint,
+    s: &crate::score::schema::PushStep,
+    scope: &mut Scope,
+    rel_log: &mut Vec<RelationDelta>,
+) {
+    let item = resolve_data_value(cp, &s.值, scope);
+    let mut arr = read_path(cp, &s.目标, scope)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    // Deduplicate edges automatically when pushing into a `关系.*` adjacency list.
+    if is_rel_path(&s.目标) {
+        if !arr.contains(&item) {
+            arr.push(item.clone());
+            push_rel_delta(cp, &s.目标, "add", item, scope, rel_log);
+        }
+    } else {
+        arr.push(item);
+    }
+    write_path(cp, &s.目标, Value::Array(arr), scope);
+}
+
+fn exec_remove(
+    cp: &mut Checkpoint,
+    s: &crate::score::schema::RemoveStep,
+    scope: &mut Scope,
+    rel_log: &mut Vec<RelationDelta>,
+) -> Result<(), String> {
+    let arr = read_path(cp, &s.目标, scope)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let mut removed = Vec::new();
+    let mut kept = Vec::new();
+    if let Some(cond) = &s.条件 {
+        for item in arr {
+            let mut sub = scope.clone();
+            sub.insert("项".into(), item.clone());
+            if eval_cond(cp, cond, &sub)? {
+                removed.push(item);
+            } else {
+                kept.push(item);
+            }
+        }
+    } else if let Some(target_v) = &s.值 {
+        let rm = resolve_data_value(cp, target_v, scope);
+        for item in arr {
+            if item == rm {
+                removed.push(item);
+            } else {
+                kept.push(item);
+            }
+        }
+    } else {
+        kept = arr;
+    }
+    if is_rel_path(&s.目标) {
+        for item in removed {
+            push_rel_delta(cp, &s.目标, "remove", item, scope, rel_log);
+        }
+    }
+    write_path(cp, &s.目标, Value::Array(kept), scope);
     Ok(())
 }
 
@@ -216,105 +306,20 @@ fn diff_adj(
     new_tos: &[String],
     rel_log: &mut Vec<RelationDelta>,
 ) {
-    for t in old_tos {
-        if !new_tos.contains(t) {
+    let mut emit = |op: &'static str, other_set: &[String], peer: &String| {
+        if !other_set.contains(peer) {
             rel_log.push(RelationDelta {
                 relation: relation.to_string(),
-                op: "remove",
+                op,
                 from: from.to_string(),
-                to: json!(t),
+                to: json!(peer),
             });
         }
+    };
+    for t in old_tos {
+        emit("remove", new_tos, t);
     }
     for t in new_tos {
-        if !old_tos.contains(t) {
-            rel_log.push(RelationDelta {
-                relation: relation.to_string(),
-                op: "add",
-                from: from.to_string(),
-                to: json!(t),
-            });
-        }
+        emit("add", old_tos, t);
     }
-}
-
-// Run a whole action-settlement block inline (no suspension allowed inside an action body).
-pub fn exec_inline_block(
-    score: &Score,
-    blocks: &BlockTable,
-    cp: &mut Checkpoint,
-    block_id: &str,
-    scope: &mut Scope,
-    rel_log: &mut Vec<RelationDelta>,
-) -> Result<(), String> {
-    let steps = blocks.get(block_id);
-    for (i, step) in steps.iter().enumerate() {
-        match step {
-            Step::如果(s) => {
-                if eval_cond(cp, &s.条件, scope)? {
-                    exec_inline_block(
-                        score,
-                        blocks,
-                        cp,
-                        &format!("{block_id}.{i}.then"),
-                        scope,
-                        rel_log,
-                    )?;
-                } else if !s.否则.is_empty() {
-                    exec_inline_block(
-                        score,
-                        blocks,
-                        cp,
-                        &format!("{block_id}.{i}.else"),
-                        scope,
-                        rel_log,
-                    )?;
-                }
-            }
-            Step::重复(s) => {
-                let max = as_num(&resolve_value_step(cp, &s.次数, scope))
-                    .unwrap_or(0.0)
-                    .max(0.0) as usize;
-                for idx in 0..max {
-                    scope.insert("序号".into(), json!(idx));
-                    exec_inline_block(
-                        score,
-                        blocks,
-                        cp,
-                        &format!("{block_id}.{i}.body"),
-                        scope,
-                        rel_log,
-                    )?;
-                }
-            }
-            Step::遍历(s) => {
-                let items = resolve_source(cp, &s.来源, scope);
-                let bind = s.记为.clone().unwrap_or_else(|| "项".into());
-                for (idx, item) in items.into_iter().enumerate() {
-                    scope.insert("序号".into(), json!(idx));
-                    scope.insert(bind.clone(), item);
-                    exec_inline_block(
-                        score,
-                        blocks,
-                        cp,
-                        &format!("{block_id}.{i}.body"),
-                        scope,
-                        rel_log,
-                    )?;
-                }
-            }
-            Step::调用(target) => {
-                if !exec_func_call_step(score, cp, target, scope, rel_log)? {
-                    exec_inline_block(score, blocks, cp, &format!("seg:{target}"), scope, rel_log)?;
-                }
-            }
-            other => exec_mut_step(score, cp, other, scope, rel_log)?,
-        }
-    }
-    Ok(())
-}
-
-// Local aliases keep the inline loop readable without re-importing resolve_value under two names.
-fn resolve_value_step(cp: &Checkpoint, v: &Value, scope: &Scope) -> Value {
-    crate::machine::eval::source::resolve_value(cp, v, scope)
 }

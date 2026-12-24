@@ -34,13 +34,13 @@ pub enum Command {
     None,
 }
 
+const USAGE: &str = "usage:\n  baton init <file.orch.yml|file.orchestrator.yml> [--force]\n  baton check <file.score.yml> [--enable <plugin>]... [--types]\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--orch file.orch.yml] [--roles N] [--rounds N] [--seed N] [--max-steps N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]";
+
 pub fn parse(argv: &[String]) -> Result<CliArgs> {
-    if argv.len() < 2 {
-        bail!(
-            "usage:\n  baton init <file.orch.yml|file.orchestrator.yml> [--force]\n  baton check <file.score.yml> [--enable <plugin>]... [--types]\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--orch file.orch.yml] [--roles N] [--rounds N] [--seed N] [--max-steps N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]"
-        );
-    }
-    let command = match argv[1].as_str() {
+    let Some(sub) = argv.get(1) else {
+        bail!("{USAGE}");
+    };
+    let command = match sub.as_str() {
         "init" => Command::Init,
         "check" => Command::Check,
         "play" => Command::Play,
@@ -53,13 +53,10 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
     };
     // `explain` writes to the cwd and takes no score path; every other command needs one.
     let (path, mut i) = if command == Command::Explain {
-        if argv.len() < 2 {
-            bail!("usage: baton explain [--zh|--en|--score]");
-        }
         (String::new(), 2)
     } else {
         let Some(p) = argv.get(2) else {
-            bail!("`baton {0}` requires a score path", argv[1]);
+            bail!("`baton {sub}` requires a score path");
         };
         (p.clone(), 3)
     };
@@ -72,57 +69,51 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
         ..Default::default()
     };
     while i < argv.len() {
-        match argv[i].as_str() {
+        let flag = argv[i].as_str();
+        let next = || argv.get(i + 1).map(String::as_str);
+        match flag {
             "--enable" => {
-                let Some(val) = argv.get(i + 1) else {
+                let Some(val) = next() else {
                     bail!("`--enable` requires a plugin name");
                 };
-                for part in val.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    args.enabled.push(part.to_string());
+                args.enabled.extend(
+                    val.split(',')
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(String::from),
+                );
+                i += 2;
+            }
+            "--roles" | "--rounds" | "--seed" | "--max-steps" => {
+                let val = next().with_context(|| format!("`{flag}` requires a number"))?;
+                let n: u64 = val
+                    .parse()
+                    .with_context(|| format!("invalid `{flag}` value"))?;
+                match flag {
+                    "--roles" => args.roles = n as usize,
+                    "--rounds" => args.rounds = n as usize,
+                    "--seed" => args.seed = n,
+                    _ => args.max_steps = Some(n as usize),
                 }
                 i += 2;
             }
-            "--roles" => {
-                let val = argv.get(i + 1).context("`--roles` requires a number")?;
-                args.roles = val.parse().context("invalid `--roles` value")?;
-                i += 2;
-            }
-            "--rounds" => {
-                let val = argv.get(i + 1).context("`--rounds` requires a number")?;
-                args.rounds = val.parse().context("invalid `--rounds` value")?;
-                i += 2;
-            }
-            "--seed" => {
-                let val = argv.get(i + 1).context("`--seed` requires a number")?;
-                args.seed = val.parse().context("invalid `--seed` value")?;
-                i += 2;
-            }
-            "--max-steps" => {
-                let val = argv.get(i + 1).context("`--max-steps` requires a number")?;
-                args.max_steps = Some(val.parse().context("invalid `--max-steps` value")?);
-                i += 2;
-            }
             "--param" => {
-                let val = argv.get(i + 1).context("`--param` requires `k=v`")?;
+                let val = next().context("`--param` requires `k=v`")?;
                 let (k, v) = val.split_once('=').context("`--param` expects `k=v`")?;
                 args.params
                     .insert(k.trim().to_string(), parse_param_val(v.trim()));
                 i += 2;
             }
-            "--script" => {
-                let val = argv.get(i + 1).context("`--script` requires a file path")?;
-                args.script_path = Some(val.clone());
-                i += 2;
-            }
-            "--orch" => {
-                let val = argv.get(i + 1).context("`--orch` requires a file path")?;
-                args.orch_path = Some(val.clone());
+            "--script" | "--orch" => {
+                let val = next().with_context(|| format!("`{flag}` requires a value"))?;
+                match flag {
+                    "--script" => args.script_path = Some(val.to_string()),
+                    _ => args.orch_path = Some(val.to_string()),
+                }
                 i += 2;
             }
             "--to" => {
-                let val = argv
-                    .get(i + 1)
-                    .context("`--to` requires `zh`, `en`, or `score`")?;
+                let val = next().context("`--to` requires `zh`, `en`, or `score`")?;
                 args.fmt_to = Some(Style::parse(val).with_context(|| {
                     format!("invalid `--to` value `{val}` (expected zh|en|score)")
                 })?);
@@ -163,10 +154,8 @@ fn parse_param_val(raw: &str) -> Value {
         json!(i)
     } else if let Ok(f) = raw.parse::<f64>() {
         json!(f)
-    } else if raw == "true" {
-        json!(true)
-    } else if raw == "false" {
-        json!(false)
+    } else if raw == "true" || raw == "false" {
+        json!(raw == "true")
     } else {
         json!(raw)
     }

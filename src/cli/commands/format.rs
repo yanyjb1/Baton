@@ -1,21 +1,17 @@
-// `baton fmt`: convert built-in keywords and reorder layers, writing back in place.
+// `baton fmt`: convert built-in keywords and reorder layers via `serde_yaml::Value`, writing back in place.
 use std::fs;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 
 use crate::cli::args::CliArgs;
-use crate::score::tools::convert::convert_keywords;
-use crate::score::tools::format::format_score_yaml;
+use crate::score::tools::format::format_score;
 
 pub fn run(args: &CliArgs) -> Result<ExitCode> {
     let text =
         fs::read_to_string(&args.path).with_context(|| format!("reading `{}`", args.path))?;
-    let converted = match args.fmt_to {
-        Some(style) => convert_keywords(&text, style),
-        None => text.clone(),
-    };
-    let formatted = format_score_yaml(&converted);
+    let formatted =
+        format_score(&text, args.fmt_to).with_context(|| format!("formatting `{}`", args.path))?;
     if formatted == text {
         println!("fmt (unchanged): {}", args.path);
     } else {

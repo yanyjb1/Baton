@@ -9,26 +9,14 @@ use crate::score::syntax::lexicon::OpId;
 pub fn call_builtin(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
     match op {
         OpId::Clamp => {
-            let v = args.first().and_then(as_num).unwrap_or(0.0);
-            let lo = args.get(1).and_then(as_num).unwrap_or(0.0);
-            let hi = args.get(2).and_then(as_num).unwrap_or(1.0);
-            json!(v.clamp(lo, hi))
+            let hi = num_arg(args, 2, 1.0);
+            json!(num_arg(args, 0, 0.0).clamp(num_arg(args, 1, 0.0), hi))
         }
-        OpId::Max => match args.iter().filter_map(as_num).reduce(f64::max) {
-            Some(v) => num_json(v),
-            None => Value::Null,
-        },
-        OpId::Min => match args.iter().filter_map(as_num).reduce(f64::min) {
-            Some(v) => num_json(v),
-            None => Value::Null,
-        },
-        OpId::Chance => {
-            let p = args.first().and_then(as_num).unwrap_or(0.0);
-            json!(rng.chance(p))
-        }
+        OpId::Max => reduce_num(args, f64::max),
+        OpId::Min => reduce_num(args, f64::min),
+        OpId::Chance => json!(rng.chance(num_arg(args, 0, 0.0))),
         OpId::RandFloat => {
-            let lo = args.first().and_then(as_num).unwrap_or(0.0);
-            let hi = args.get(1).and_then(as_num).unwrap_or(1.0);
+            let (lo, hi) = (num_arg(args, 0, 0.0), num_arg(args, 1, 1.0));
             if lo >= hi {
                 json!(lo)
             } else {
@@ -36,88 +24,42 @@ pub fn call_builtin(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
             }
         }
         OpId::RandInt => {
-            let lo = args.first().and_then(as_num).unwrap_or(0.0) as i64;
-            let hi = args.get(1).and_then(as_num).unwrap_or(lo as f64) as i64;
+            let lo = num_arg(args, 0, 0.0) as i64;
+            let hi = num_arg(args, 1, lo as f64) as i64;
             if lo >= hi {
                 json!(lo)
             } else {
-                let span = (hi - lo) as usize;
-                json!(lo + rng.gen_range(0, span) as i64)
+                json!(lo + rng.gen_range(0, (hi - lo) as usize) as i64)
             }
         }
-        OpId::Choose => match args.first() {
-            Some(Value::Array(arr)) if !arr.is_empty() => {
-                let idx = rng.gen_range(0, arr.len());
-                arr[idx].clone()
-            }
+        OpId::Choose => match args.first().and_then(Value::as_array) {
+            Some(arr) if !arr.is_empty() => arr[rng.gen_range(0, arr.len())].clone(),
             _ => Value::Null,
         },
-        OpId::Shuffle => match args.first() {
-            Some(Value::Array(arr)) => {
-                let mut copy = arr.clone();
-                rng.shuffle(&mut copy);
-                Value::Array(copy)
-            }
-            _ => Value::Array(vec![]),
-        },
-        OpId::Count => match args.first() {
-            Some(Value::Array(arr)) => json!(arr.len()),
-            Some(Value::Object(map)) => json!(map.len()),
-            _ => json!(0),
-        },
+        OpId::Shuffle => {
+            let mut copy = list_arg(args, 0);
+            rng.shuffle(&mut copy);
+            Value::Array(copy)
+        }
+        OpId::Count => json!(match args.first() {
+            Some(Value::Array(arr)) => arr.len(),
+            Some(Value::Object(map)) => map.len(),
+            _ => 0,
+        }),
         OpId::Take => {
-            let n = args.get(1).and_then(as_num).unwrap_or(0.0).max(0.0) as usize;
-            match args.first() {
-                Some(Value::Array(arr)) => Value::Array(arr.iter().take(n).cloned().collect()),
-                _ => Value::Array(vec![]),
-            }
+            let n = num_arg(args, 1, 0.0).max(0.0) as usize;
+            Value::Array(list_arg(args, 0).into_iter().take(n).collect())
         }
-        OpId::Sort => {
-            let mut items = args
-                .first()
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            let field = args.get(1).and_then(Value::as_str).unwrap_or("");
-            let desc = args.get(2).and_then(Value::as_str).is_some_and(|s| {
-                s == "降序"
-                    || s.eq_ignore_ascii_case("desc")
-                    || s.eq_ignore_ascii_case("descending")
-            });
-            items.sort_by(|a, b| {
-                let va = if field.is_empty() {
-                    a
-                } else {
-                    a.get(field).unwrap_or(&Value::Null)
-                };
-                let vb = if field.is_empty() {
-                    b
-                } else {
-                    b.get(field).unwrap_or(&Value::Null)
-                };
-                let ord = compare_values(va, vb);
-                if desc {
-                    ord.reverse()
-                } else {
-                    ord
-                }
-            });
-            Value::Array(items)
-        }
+        OpId::Sort => sort_list(args),
         OpId::Contains => {
             let item = args.first().cloned().unwrap_or(Value::Null);
-            let hit = args
+            json!(args
                 .get(1)
                 .and_then(Value::as_array)
-                .is_some_and(|a| a.contains(&item));
-            json!(hit)
+                .is_some_and(|a| a.contains(&item)))
         }
         OpId::Difference => {
-            let mut out: Vec<Value> = args
-                .first()
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let mut out = list_arg(args, 0);
             for rm in args.iter().skip(1) {
                 match rm {
                     Value::Array(arr) => out.retain(|x| !arr.contains(x)),
@@ -127,75 +69,102 @@ pub fn call_builtin(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
             }
             Value::Array(out)
         }
-        OpId::Floor => {
-            let v = args.first().and_then(as_num).unwrap_or(0.0);
-            json!(v.floor() as i64)
-        }
+        OpId::Floor => json!(num_arg(args, 0, 0.0).floor() as i64),
         OpId::Allocate => weighted_pool(args, rng),
-        OpId::Concat => {
-            let mut out = String::new();
-            for a in args {
-                match a {
-                    Value::Null => {}
-                    Value::String(s) => out.push_str(s),
-                    Value::Number(n) => out.push_str(&n.to_string()),
-                    Value::Bool(b) => out.push_str(&b.to_string()),
-                    other => out.push_str(&other.to_string()),
-                }
-            }
-            Value::String(out)
-        }
+        OpId::Concat => Value::String(
+            args.iter()
+                .filter(|a| !a.is_null())
+                .map(|a| match a {
+                    Value::String(s) => s.clone(),
+                    other => other.to_string(),
+                })
+                .collect(),
+        ),
         OpId::Default => match args.first() {
             Some(v) if !v.is_null() => v.clone(),
             _ => args.get(1).cloned().unwrap_or(Value::Null),
         },
-        OpId::ToInt => match args.first() {
-            Some(Value::Number(n)) => {
-                if let Some(i) = n.as_i64() {
-                    json!(i)
-                } else if let Some(f) = n.as_f64() {
-                    if f.is_finite()
-                        && f.fract() == 0.0
-                        && f >= i64::MIN as f64
-                        && f <= i64::MAX as f64
-                    {
-                        json!(f as i64)
-                    } else {
-                        Value::Null
-                    }
-                } else {
-                    Value::Null
-                }
+        OpId::ToInt => to_int(args.first()),
+        OpId::ToFloat => to_float(args.first()),
+        OpId::ToBool => to_bool(args.first()),
+        _ => Value::Null,
+    }
+}
+
+fn num_arg(args: &[Value], idx: usize, default: f64) -> f64 {
+    args.get(idx).and_then(as_num).unwrap_or(default)
+}
+
+fn list_arg(args: &[Value], idx: usize) -> Vec<Value> {
+    args.get(idx)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn reduce_num(args: &[Value], f: fn(f64, f64) -> f64) -> Value {
+    args.iter()
+        .filter_map(as_num)
+        .reduce(f)
+        .map(num_json)
+        .unwrap_or(Value::Null)
+}
+
+fn sort_list(args: &[Value]) -> Value {
+    let mut items = list_arg(args, 0);
+    let field = args.get(1).and_then(Value::as_str).unwrap_or("");
+    let desc = args.get(2).and_then(Value::as_str).is_some_and(|s| {
+        s == "降序" || s.eq_ignore_ascii_case("desc") || s.eq_ignore_ascii_case("descending")
+    });
+    items.sort_by(|a, b| {
+        let pick = |v: &Value| {
+            if field.is_empty() {
+                v.clone()
+            } else {
+                v.get(field).cloned().unwrap_or(Value::Null)
             }
-            Some(Value::String(s)) => s
-                .trim()
-                .parse::<i64>()
-                .map(|i| json!(i))
-                .unwrap_or(Value::Null),
-            _ => Value::Null,
-        },
-        OpId::ToFloat => match args.first() {
-            Some(Value::Number(n)) => n
-                .as_f64()
-                .filter(|f| f.is_finite())
-                .map(|f| json!(f))
-                .unwrap_or(Value::Null),
-            Some(Value::String(s)) => s
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|f| f.is_finite())
-                .map(|f| json!(f))
-                .unwrap_or(Value::Null),
-            _ => Value::Null,
-        },
-        OpId::ToBool => match args.first() {
-            Some(Value::Bool(b)) => json!(b),
-            Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
-                "true" | "是" | "1" => json!(true),
-                "false" | "否" | "0" => json!(false),
-                _ => Value::Null,
-            },
+        };
+        let ord = compare_values(&pick(a), &pick(b));
+        if desc {
+            ord.reverse()
+        } else {
+            ord
+        }
+    });
+    Value::Array(items)
+}
+
+fn to_int(v: Option<&Value>) -> Value {
+    let parsed = match v {
+        Some(Value::Number(n)) => n.as_i64().or_else(|| {
+            n.as_f64()
+                .filter(|f| f.is_finite() && f.fract() == 0.0)
+                .map(|f| f as i64)
+        }),
+        Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    parsed.map(|i| json!(i)).unwrap_or(Value::Null)
+}
+
+fn to_float(v: Option<&Value>) -> Value {
+    let parsed = match v {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    parsed
+        .filter(|f| f.is_finite())
+        .map(|f| json!(f))
+        .unwrap_or(Value::Null)
+}
+
+fn to_bool(v: Option<&Value>) -> Value {
+    match v {
+        Some(Value::Bool(b)) => json!(b),
+        Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "是" | "1" => json!(true),
+            "false" | "否" | "0" => json!(false),
             _ => Value::Null,
         },
         _ => Value::Null,
@@ -204,24 +173,16 @@ pub fn call_builtin(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
 
 // Build a shuffled pool of `total` items matching the given weight map; remainder goes to `fallback` (or highest-weight key).
 fn weighted_pool(args: &[Value], rng: &mut Rng) -> Value {
-    let total = args
-        .first()
-        .and_then(as_num)
-        .unwrap_or(0.0)
-        .floor()
-        .max(0.0) as usize;
+    let total = num_arg(args, 0, 0.0).floor().max(0.0) as usize;
     let Some(weights) = args.get(1).and_then(Value::as_object) else {
         return Value::Array(vec![]);
     };
-    if total == 0 || weights.is_empty() {
-        return Value::Array(vec![]);
-    }
     let sum: f64 = weights
         .values()
         .filter_map(as_num)
         .filter(|w| *w > 0.0)
         .sum();
-    if sum <= 0.0 {
+    if total == 0 || sum <= 0.0 {
         return Value::Array(vec![]);
     }
     let mut counts: Vec<(String, usize)> = Vec::with_capacity(weights.len());
@@ -240,8 +201,8 @@ fn weighted_pool(args: &[Value], rng: &mut Rng) -> Value {
     }
     let rem = total.saturating_sub(used);
     if rem > 0 {
-        let fallback_key = args.get(2).and_then(scalar_key);
-        let idx = fallback_key
+        let fallback = args.get(2).and_then(scalar_key);
+        let idx = fallback
             .and_then(|fk| counts.iter().position(|(k, _)| k == &fk))
             .unwrap_or(best_idx);
         counts[idx].1 += rem;
@@ -249,9 +210,7 @@ fn weighted_pool(args: &[Value], rng: &mut Rng) -> Value {
     let mut pool = Vec::with_capacity(total);
     for (k, n) in counts {
         let val = parse_pool_key(&k);
-        for _ in 0..n {
-            pool.push(val.clone());
-        }
+        pool.extend(std::iter::repeat_n(val, n));
     }
     rng.shuffle(&mut pool);
     Value::Array(pool)
@@ -271,10 +230,8 @@ fn parse_pool_key(k: &str) -> Value {
         json!(i)
     } else if let Ok(f) = k.parse::<f64>() {
         json!(f)
-    } else if k == "true" {
-        json!(true)
-    } else if k == "false" {
-        json!(false)
+    } else if k == "true" || k == "false" {
+        json!(k == "true")
     } else {
         json!(k)
     }
@@ -289,12 +246,13 @@ fn compare_values(a: &Value, b: &Value) -> std::cmp::Ordering {
 
 // Order "P10" after "P2" by splitting into digit / non-digit runs.
 fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
     let (mut ai, mut bi) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (ai.peek().copied(), bi.peek().copied()) {
-            (None, None) => return std::cmp::Ordering::Equal,
-            (None, Some(_)) => return std::cmp::Ordering::Less,
-            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
             (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
                 let na: String =
                     std::iter::from_fn(|| ai.next_if(|c| c.is_ascii_digit())).collect();
@@ -302,7 +260,7 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
                     std::iter::from_fn(|| bi.next_if(|c| c.is_ascii_digit())).collect();
                 let (ia, ib) = (na.trim_start_matches('0'), nb.trim_start_matches('0'));
                 let cmp = ia.len().cmp(&ib.len()).then_with(|| ia.cmp(ib));
-                if cmp != std::cmp::Ordering::Equal {
+                if cmp != Ordering::Equal {
                     return cmp;
                 }
             }
@@ -310,7 +268,7 @@ fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
                 ai.next();
                 bi.next();
                 let cmp = ca.cmp(&cb);
-                if cmp != std::cmp::Ordering::Equal {
+                if cmp != Ordering::Equal {
                     return cmp;
                 }
             }

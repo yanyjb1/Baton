@@ -7,7 +7,6 @@ use crate::machine::ops::value::{as_num, str_list};
 use crate::score::syntax::lexicon::OpId;
 
 // Generic relation-graph operators: query, measure, transform, and rule-based edge creation.
-// Non-graph `OpId`s (pure/query) map to `Value::Null`; callers dispatch through `call_op` first.
 pub fn call_graph_op(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
     match op {
         OpId::Reverse => in_neighbors(args),
@@ -34,26 +33,34 @@ enum MergeMode {
     Diff,
 }
 
-fn to_graph(v: Option<&Value>) -> BTreeMap<String, Vec<String>> {
-    let mut out = BTreeMap::new();
-    let Some(map) = v.and_then(Value::as_object) else {
-        return out;
-    };
-    for (k, val) in map {
-        out.insert(k.clone(), str_list(val));
-    }
-    out
+type Graph = BTreeMap<String, Vec<String>>;
+
+fn str_arg(args: &[Value], idx: usize) -> &str {
+    args.get(idx).and_then(Value::as_str).unwrap_or("")
 }
 
-fn graph_to_json(g: BTreeMap<String, Vec<String>>) -> Value {
-    let mut map = serde_json::Map::new();
-    for (k, adj) in g {
-        map.insert(k, Value::Array(adj.into_iter().map(|s| json!(s)).collect()));
-    }
+fn json_strings(items: impl Iterator<Item = String>) -> Value {
+    Value::Array(items.map(|s| json!(s)).collect())
+}
+
+fn to_graph(v: Option<&Value>) -> Graph {
+    let Some(map) = v.and_then(Value::as_object) else {
+        return Graph::new();
+    };
+    map.iter()
+        .map(|(k, val)| (k.clone(), str_list(val)))
+        .collect()
+}
+
+fn graph_to_json(g: Graph) -> Value {
+    let map: serde_json::Map<String, Value> = g
+        .into_iter()
+        .map(|(k, adj)| (k, json_strings(adj.into_iter())))
+        .collect();
     Value::Object(map)
 }
 
-fn in_neighbors_vec(g: &BTreeMap<String, Vec<String>>, target: &str) -> Vec<String> {
+fn in_neighbors_vec(g: &Graph, target: &str) -> Vec<String> {
     g.iter()
         .filter(|(_, tos)| tos.iter().any(|t| t == target))
         .map(|(from, _)| from.clone())
@@ -62,56 +69,46 @@ fn in_neighbors_vec(g: &BTreeMap<String, Vec<String>>, target: &str) -> Vec<Stri
 
 fn in_neighbors(args: &[Value]) -> Value {
     let g = to_graph(args.first());
-    let target = args.get(1).and_then(Value::as_str).unwrap_or("");
-    Value::Array(
-        in_neighbors_vec(&g, target)
-            .into_iter()
-            .map(|s| json!(s))
-            .collect(),
-    )
+    json_strings(in_neighbors_vec(&g, str_arg(args, 1)).into_iter())
 }
 
 fn mutual_neighbors(args: &[Value]) -> Value {
     let g = to_graph(args.first());
-    let node = args.get(1).and_then(Value::as_str).unwrap_or("");
+    let node = str_arg(args, 1);
     let Some(outs) = g.get(node) else {
-        return Value::Array(vec![]);
+        return json_strings(std::iter::empty());
     };
-    let out: Vec<Value> = outs
+    let out: Vec<String> = outs
         .iter()
         .filter(|t| g.get(*t).is_some_and(|back| back.iter().any(|x| x == node)))
-        .map(|t| json!(t))
+        .cloned()
         .collect();
-    Value::Array(out)
+    json_strings(out.into_iter())
 }
 
 fn common_neighbors(args: &[Value]) -> Value {
     let g = to_graph(args.first());
-    let a = args.get(1).and_then(Value::as_str).unwrap_or("");
-    let b = args.get(2).and_then(Value::as_str).unwrap_or("");
-    let (Some(oa), Some(ob)) = (g.get(a), g.get(b)) else {
-        return Value::Array(vec![]);
+    let (Some(oa), Some(ob)) = (g.get(str_arg(args, 1)), g.get(str_arg(args, 2))) else {
+        return json_strings(std::iter::empty());
     };
     let set_b: BTreeSet<&str> = ob.iter().map(String::as_str).collect();
-    let out: Vec<Value> = oa
+    let out: Vec<String> = oa
         .iter()
         .filter(|x| set_b.contains(x.as_str()))
-        .map(|x| json!(x))
+        .cloned()
         .collect();
-    Value::Array(out)
+    json_strings(out.into_iter())
 }
 
 fn k_hop_neighbors(args: &[Value]) -> Value {
     let g = to_graph(args.first());
-    let start = args.get(1).and_then(Value::as_str).unwrap_or("");
+    let start = str_arg(args, 1);
     let k = args.get(2).and_then(as_num).unwrap_or(0.0).floor().max(0.0) as usize;
     if k == 0 || start.is_empty() {
-        return Value::Array(vec![]);
+        return json_strings(std::iter::empty());
     }
-    let mut visited: BTreeSet<String> = BTreeSet::new();
-    visited.insert(start.to_string());
-    let mut queue: VecDeque<(String, usize)> = VecDeque::new();
-    queue.push_back((start.to_string(), 0));
+    let mut visited: BTreeSet<String> = BTreeSet::from([start.to_string()]);
+    let mut queue: VecDeque<(String, usize)> = VecDeque::from([(start.to_string(), 0)]);
     let mut found = Vec::new();
     while let Some((cur, d)) = queue.pop_front() {
         if d >= k {
@@ -120,42 +117,37 @@ fn k_hop_neighbors(args: &[Value]) -> Value {
         if let Some(tos) = g.get(&cur) {
             for next in tos {
                 if visited.insert(next.clone()) {
-                    found.push(json!(next));
+                    found.push(next.clone());
                     queue.push_back((next.clone(), d + 1));
                 }
             }
         }
     }
-    Value::Array(found)
+    json_strings(found.into_iter())
 }
 
 fn out_degree(args: &[Value]) -> Value {
     let g = to_graph(args.first());
-    let node = args.get(1).and_then(Value::as_str).unwrap_or("");
-    json!(g.get(node).map(Vec::len).unwrap_or(0))
+    json!(g.get(str_arg(args, 1)).map(Vec::len).unwrap_or(0))
 }
 
 fn in_degree(args: &[Value]) -> Value {
     let g = to_graph(args.first());
-    let node = args.get(1).and_then(Value::as_str).unwrap_or("");
-    json!(in_neighbors_vec(&g, node).len())
+    json!(in_neighbors_vec(&g, str_arg(args, 1)).len())
 }
 
 // Directed BFS shortest path length; returns -1 when unreachable.
 fn shortest_distance(args: &[Value]) -> Value {
     let g = to_graph(args.first());
-    let start = args.get(1).and_then(Value::as_str).unwrap_or("");
-    let goal = args.get(2).and_then(Value::as_str).unwrap_or("");
+    let (start, goal) = (str_arg(args, 1), str_arg(args, 2));
     if start.is_empty() || goal.is_empty() {
         return json!(-1);
     }
     if start == goal {
         return json!(0);
     }
-    let mut visited: BTreeSet<String> = BTreeSet::new();
-    visited.insert(start.to_string());
-    let mut queue: VecDeque<(String, i64)> = VecDeque::new();
-    queue.push_back((start.to_string(), 0));
+    let mut visited: BTreeSet<String> = BTreeSet::from([start.to_string()]);
+    let mut queue: VecDeque<(String, i64)> = VecDeque::from([(start.to_string(), 0)]);
     while let Some((cur, d)) = queue.pop_front() {
         if let Some(tos) = g.get(&cur) {
             for next in tos {
@@ -171,10 +163,10 @@ fn shortest_distance(args: &[Value]) -> Value {
     json!(-1)
 }
 
-fn symmetrize(args: &[Value]) -> Value {
-    let g = to_graph(args.first());
+// Add the reverse of every edge, keeping existing adjacency entries.
+fn add_reverse_edges(g: &Graph) -> Graph {
     let mut out = g.clone();
-    for (u, tos) in &g {
+    for (u, tos) in g {
         out.entry(u.clone()).or_default();
         for v in tos {
             let back = out.entry(v.clone()).or_default();
@@ -183,16 +175,18 @@ fn symmetrize(args: &[Value]) -> Value {
             }
         }
     }
-    graph_to_json(out)
+    out
+}
+
+fn symmetrize(args: &[Value]) -> Value {
+    graph_to_json(add_reverse_edges(&to_graph(args.first())))
 }
 
 fn transpose(args: &[Value]) -> Value {
     let g = to_graph(args.first());
-    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for u in g.keys() {
-        out.entry(u.clone()).or_default();
-    }
+    let mut out: Graph = Graph::new();
     for (u, tos) in g {
+        out.entry(u.clone()).or_default();
         for v in tos {
             let rev = out.entry(v).or_default();
             if !rev.contains(&u) {
@@ -210,7 +204,7 @@ fn merge_graphs(args: &[Value], mode: MergeMode) -> Value {
     if matches!(mode, MergeMode::Union) {
         keys.extend(b.keys().cloned());
     }
-    let mut out = BTreeMap::new();
+    let mut out = Graph::new();
     for u in keys {
         let la = a.get(&u).cloned().unwrap_or_default();
         let lb = b.get(&u).cloned().unwrap_or_default();
@@ -237,7 +231,7 @@ fn rewire_graph(args: &[Value], rng: &mut Rng) -> Value {
     let g = to_graph(args.first());
     let candidates = args.get(1).map(str_list).unwrap_or_default();
     let p = args.get(2).and_then(as_num).unwrap_or(0.0);
-    let mut out = BTreeMap::new();
+    let mut out = Graph::new();
     for (from, mut adj) in g {
         let snapshot = adj.clone();
         for target in snapshot {
@@ -264,7 +258,7 @@ fn connect_by_prob(args: &[Value], rng: &mut Rng) -> Value {
     let sources = args.first().map(str_list).unwrap_or_default();
     let targets = args.get(1).map(str_list).unwrap_or_default();
     let p = args.get(2).and_then(as_num).unwrap_or(0.0);
-    let mut out = BTreeMap::new();
+    let mut out = Graph::new();
     for u in &sources {
         let mut adj = Vec::new();
         for v in &targets {

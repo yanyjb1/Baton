@@ -86,7 +86,6 @@ pub fn run_stdio(score: &Score) -> Result<()> {
                 };
                 handle_result(
                     score,
-                    &blocks,
                     state,
                     call,
                     pending_wake,

@@ -42,26 +42,20 @@ struct ScriptLine {
     kind: Option<String>,
 }
 
+// Mutable tallies gathered across one rehearsal run.
+struct Tally {
+    calls: BTreeMap<String, usize>,
+    logs: BTreeMap<String, usize>,
+    unmatched: usize,
+    missing_required: usize,
+    round_summaries: Vec<String>,
+}
+
 // Run a score in memory with a mock upstream (scripted or seeded-random replies) and print a summary.
 pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
     let blocks = BlockTable::from_score(score);
     let mut params = normalize_params(&opts.params);
-    let role_list = if let Some(orch_path) = &opts.orch_path {
-        let (roles, max_rounds) = load_orch_start(Path::new(orch_path))?;
-        if let Some(mr) = max_rounds {
-            params
-                .entry("max_rounds".into())
-                .or_insert_with(|| json!(mr));
-        }
-        roles
-    } else {
-        (1..=opts.roles.max(1))
-            .map(|i| RoleInfo {
-                name: format!("r{i}"),
-                ..Default::default()
-            })
-            .collect()
-    };
+    let role_list = load_roles(opts, &mut params)?;
     params
         .entry("rounds".into())
         .or_insert_with(|| json!(opts.rounds));
@@ -83,14 +77,15 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
     };
     let mut script_used = vec![false; script.len()];
     let mut cp = init_checkpoint(score, 0, &role_list, params);
+    let mut tally = Tally {
+        calls: BTreeMap::new(),
+        logs: BTreeMap::new(),
+        unmatched: 0,
+        missing_required: 0,
+        round_summaries: Vec::new(),
+    };
 
     let mut steps = 0usize;
-    let mut calls: BTreeMap<String, usize> = BTreeMap::new();
-    let mut logs: BTreeMap<String, usize> = BTreeMap::new();
-    let mut unmatched_count = 0usize;
-    let mut missing_required_count = 0usize;
-    let mut last_round_summaries: Vec<String> = Vec::new();
-
     loop {
         if steps >= max_steps {
             anyhow::bail!(
@@ -100,14 +95,7 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
 
         // Surface any buffered log before advancing, mirroring the real drive loop.
         if let Some(log) = drain(&mut cp) {
-            record_log(
-                &log,
-                &mut logs,
-                &mut unmatched_count,
-                &mut missing_required_count,
-                &mut last_round_summaries,
-                opts.verbose,
-            );
+            tally.record(&log, opts.verbose);
             continue;
         }
 
@@ -120,59 +108,46 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
 
         match out.call {
             Some(call) => {
-                *calls
-                    .entry(call_verb_name(&call.verb).to_string())
-                    .or_default() += 1;
+                let name = call_verb_name(&call.verb);
+                *tally.calls.entry(name.to_string()).or_default() += 1;
                 if opts.verbose {
-                    println!("[call] {} round={}", call_verb_name(&call.verb), cp.round);
+                    println!("[call] {name} round={}", cp.round);
                 }
                 match call.verb {
                     CallVerb::Wake(_) => {
                         if let Some(pending) = cp.pending_wake.take() {
                             let mut replies = BTreeMap::new();
                             for role in &pending.roles {
-                                let reply = take_script_reply(
+                                let reply = mock_reply(
+                                    score,
                                     &script,
                                     &mut script_used,
                                     cp.round,
                                     role,
                                     "wake",
-                                )
-                                .unwrap_or_else(|| {
-                                    default_mock_reply(
-                                        score,
-                                        &pending.action_order,
-                                        role,
-                                        cp.round,
-                                        &mut cp,
-                                    )
-                                });
+                                    &pending.action_order,
+                                    &mut cp,
+                                );
                                 replies.insert(role.clone(), reply);
                             }
-                            apply_wake_replies(score, &blocks, &mut cp, &pending, &replies)?;
+                            apply_wake_replies(score, &mut cp, &pending, &replies)?;
                         }
                     }
                     CallVerb::Retry { .. } => {
                         if let Some(pending) = cp.pending_retry.take() {
                             let mut replies = BTreeMap::new();
-                            let reply = take_script_reply(
+                            let reply = mock_reply(
+                                score,
                                 &script,
                                 &mut script_used,
                                 cp.round,
                                 &pending.role,
                                 "retry",
-                            )
-                            .unwrap_or_else(|| {
-                                default_mock_reply(
-                                    score,
-                                    &pending.action_order,
-                                    &pending.role,
-                                    cp.round,
-                                    &mut cp,
-                                )
-                            });
+                                &pending.action_order,
+                                &mut cp,
+                            );
                             replies.insert(pending.role.clone(), reply);
-                            apply_retry_reply(score, &blocks, &mut cp, &pending, &replies)?;
+                            apply_retry_reply(score, &mut cp, &pending, &replies)?;
                         }
                     }
                     CallVerb::NextRound => {
@@ -184,61 +159,75 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
             }
             None => {
                 if let Some(log) = out.emit {
-                    record_log(
-                        &log,
-                        &mut logs,
-                        &mut unmatched_count,
-                        &mut missing_required_count,
-                        &mut last_round_summaries,
-                        opts.verbose,
-                    );
+                    tally.record(&log, opts.verbose);
                 }
             }
         }
     }
 
-    print_summary(
-        &cp,
-        steps,
-        &calls,
-        &logs,
-        unmatched_count,
-        missing_required_count,
-        &last_round_summaries,
-    );
+    print_summary(&cp, steps, &tally);
     Ok(())
 }
 
-// Tally one log event by its wire `type`, tracking unmatched/missing issues and round summaries.
-fn record_log(
-    log: &LogData,
-    logs: &mut BTreeMap<String, usize>,
-    unmatched_count: &mut usize,
-    missing_required_count: &mut usize,
-    last_round_summaries: &mut Vec<String>,
-    verbose: bool,
-) {
-    let data = log_to_json(log);
-    let kind = data.get("type").and_then(Value::as_str).unwrap_or("custom");
-    *logs.entry(kind.to_string()).or_default() += 1;
-    if kind == "unmatched" {
-        *unmatched_count += data
+impl Tally {
+    // Tally one log event by its wire `type`, tracking unmatched/missing issues and round summaries.
+    fn record(&mut self, log: &LogData, verbose: bool) {
+        let data = log_to_json(log);
+        let kind = data.get("type").and_then(Value::as_str).unwrap_or("custom");
+        *self.logs.entry(kind.to_string()).or_default() += 1;
+        let items = data
             .get("items")
             .and_then(Value::as_array)
             .map_or(1, Vec::len);
-    } else if kind == "missing_required" {
-        *missing_required_count += data
-            .get("items")
-            .and_then(Value::as_array)
-            .map_or(1, Vec::len);
-    } else if kind == "round_summary" {
-        let r = data.get("round").and_then(Value::as_u64).unwrap_or(0);
-        let rels = summarize_relations(data.get("relations"));
-        last_round_summaries.push(format!("round={r} {rels}"));
+        match kind {
+            "unmatched" => self.unmatched += items,
+            "missing_required" => self.missing_required += items,
+            "round_summary" => {
+                let r = data.get("round").and_then(Value::as_u64).unwrap_or(0);
+                let rels = summarize_relations(data.get("relations"));
+                self.round_summaries.push(format!("round={r} {rels}"));
+            }
+            _ => {}
+        }
+        if verbose {
+            println!("[log] {data}");
+        }
     }
-    if verbose {
-        println!("[log] {data}");
+}
+
+// Role list from `--orch` when present, otherwise `--roles` synthetic placeholders.
+fn load_roles(opts: &RehearsalOpts, params: &mut BTreeMap<String, Value>) -> Result<Vec<RoleInfo>> {
+    let Some(orch_path) = &opts.orch_path else {
+        return Ok((1..=opts.roles.max(1))
+            .map(|i| RoleInfo {
+                name: format!("r{i}"),
+                ..Default::default()
+            })
+            .collect());
+    };
+    let (roles, max_rounds) = load_orch_start(Path::new(orch_path))?;
+    if let Some(mr) = max_rounds {
+        params
+            .entry("max_rounds".into())
+            .or_insert_with(|| json!(mr));
     }
+    Ok(roles)
+}
+
+// Scripted reply when one matches, otherwise a seeded mock filled in from the required actions.
+#[allow(clippy::too_many_arguments)]
+fn mock_reply(
+    score: &Score,
+    script: &[ScriptLine],
+    used: &mut [bool],
+    round: usize,
+    role: &str,
+    call_kind: &str,
+    action_order: &[String],
+    cp: &mut Checkpoint,
+) -> String {
+    take_script_reply(script, used, round, role, call_kind)
+        .unwrap_or_else(|| default_mock_reply(score, action_order, role, round, cp))
 }
 
 fn load_script(path: &str) -> Result<Vec<ScriptLine>> {
@@ -284,14 +273,12 @@ fn default_mock_reply(
     round: usize,
     cp: &mut Checkpoint,
 ) -> String {
-    let mut lines = Vec::new();
-    for name in action_order {
-        if let Some(spec) = score.actions.get(name) {
-            if spec.必填 {
-                lines.push(render_mock_action(spec, role, round, cp));
-            }
-        }
-    }
+    let lines: Vec<String> = action_order
+        .iter()
+        .filter_map(|name| score.actions.get(name))
+        .filter(|spec| spec.必填)
+        .map(|spec| render_mock_action(spec, role, round, cp))
+        .collect();
     lines.join("\n")
 }
 
@@ -300,12 +287,11 @@ fn render_mock_action(spec: &ActionSpec, role: &str, round: usize, cp: &mut Chec
     for piece in brace::pieces(&spec.格式) {
         out.push_str(piece.text);
         if let Some(tag) = piece.tag {
-            let (_slot_name, kind) =
-                parse_slot_spec(tag).unwrap_or((tag.to_string(), SlotKind::Str));
+            let (_, kind) = parse_slot_spec(tag).unwrap_or((tag.to_string(), SlotKind::Str));
             let val = match kind {
                 SlotKind::Int => cp.rng.gen_range(0, 100).to_string(),
                 SlotKind::Float => format!("{:.2}", cp.rng.next_f64() * 10.0),
-                SlotKind::Bool => if cp.rng.chance(0.5) { "true" } else { "false" }.to_string(),
+                SlotKind::Bool => cp.rng.chance(0.5).to_string(),
                 SlotKind::Str => format!("mock_{role}_r{round}_{}", cp.rng.gen_range(0, 1000)),
             };
             out.push_str(&val);
@@ -337,16 +323,17 @@ fn summarize_relations(rels: Option<&Value>) -> String {
     let Some(map) = rels.and_then(Value::as_object) else {
         return String::new();
     };
-    let mut parts = Vec::new();
-    for (rel_name, graph) in map {
-        if let Some(adj) = graph.as_object() {
+    let parts: Vec<String> = map
+        .iter()
+        .filter_map(|(rel_name, graph)| {
+            let adj = graph.as_object()?;
             let degs: Vec<usize> = adj
                 .values()
                 .map(|v| v.as_array().map_or(0, Vec::len))
                 .collect();
-            parts.push(format!("{rel_name}={degs:?}"));
-        }
-    }
+            Some(format!("{rel_name}={degs:?}"))
+        })
+        .collect();
     parts.join(" ")
 }
 
@@ -362,26 +349,21 @@ fn call_verb_name(verb: &CallVerb) -> &'static str {
     }
 }
 
-fn print_summary(
-    cp: &Checkpoint,
-    steps: usize,
-    calls: &BTreeMap<String, usize>,
-    logs: &BTreeMap<String, usize>,
-    unmatched_count: usize,
-    missing_required_count: usize,
-    summaries: &[String],
-) {
+fn print_summary(cp: &Checkpoint, steps: usize, tally: &Tally) {
     println!(
         "rehearsal ok: stop_round={} steps={steps} roles={}",
         cp.round,
         cp.ordered_roles().len()
     );
-    println!("calls: {calls:?}");
-    println!("logs: {logs:?}");
-    println!("issues: unmatched={unmatched_count} missing_required={missing_required_count}");
-    if !summaries.is_empty() {
+    println!("calls: {:?}", tally.calls);
+    println!("logs: {:?}", tally.logs);
+    println!(
+        "issues: unmatched={} missing_required={}",
+        tally.unmatched, tally.missing_required
+    );
+    if !tally.round_summaries.is_empty() {
         println!("round_summaries:");
-        for s in summaries {
+        for s in &tally.round_summaries {
             println!("  {s}");
         }
     }
@@ -398,79 +380,113 @@ fn load_orch_start(path: &Path) -> Result<(Vec<RoleInfo>, Option<usize>)> {
         .map(|n| n as usize);
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let mut role_list = Vec::new();
-
-    if let Some(roles_map) = doc.get("roles").and_then(Value::as_object) {
-        for (group, spec) in roles_map {
-            let label = spec
+    let Some(roles_map) = doc.get("roles").and_then(Value::as_object) else {
+        return Ok((role_list, max_rounds));
+    };
+    for (group, spec) in roles_map {
+        let base = RoleTemplate {
+            group: group.clone(),
+            label: spec
                 .get("label")
                 .and_then(Value::as_str)
-                .map(str::to_string);
-            let mut vars = BTreeMap::new();
-            if let Some(vm) = spec.get("vars").and_then(Value::as_object) {
-                for (k, v) in vm {
-                    if let Some(s) = v.as_str() {
-                        vars.insert(k.clone(), s.to_string());
-                    } else {
-                        vars.insert(k.clone(), v.to_string());
-                    }
-                }
-            }
-            if let Some(csv_rel) = spec.get("from").and_then(Value::as_str) {
-                let csv_path = base_dir.join(csv_rel);
-                let mut records = csv::read_csv(&csv_path)?;
-                if records.is_empty() {
-                    anyhow::bail!("CSV `{}` is empty", csv_path.display());
-                }
-                let header = records.remove(0);
-                let rows = records;
-                let label_at = header.iter().position(|h| h == "label");
-                for (idx, row) in rows.into_iter().enumerate() {
-                    let key = format!("{group}_{idx}");
-                    let mut row_vars = vars.clone();
-                    let mut row_label = label.clone();
-                    for (i, (col, val)) in header.iter().zip(row).enumerate() {
-                        if label_at == Some(i) {
-                            row_label = Some(val);
-                        } else {
-                            row_vars.insert(col.clone(), val);
-                        }
-                    }
-                    role_list.push(RoleInfo {
-                        name: key,
-                        group: group.clone(),
-                        label: row_label,
-                        vars: row_vars,
-                    });
-                }
-            } else if let Some(count) = spec.get("count").and_then(Value::as_u64) {
-                for idx in 0..count {
-                    let key = format!("{group}_{idx}");
-                    let mut row_vars = vars.clone();
-                    row_vars.insert("name".into(), key.clone());
-                    row_vars.insert("index".into(), idx.to_string());
-                    let row_label = label
-                        .as_deref()
-                        .map(|p| {
-                            p.replace("{{index}}", &idx.to_string())
-                                .replace("{{name}}", &key)
-                        })
-                        .or_else(|| Some(key.clone()));
-                    role_list.push(RoleInfo {
-                        name: key,
-                        group: group.clone(),
-                        label: row_label,
-                        vars: row_vars,
-                    });
-                }
-            } else {
-                role_list.push(RoleInfo {
-                    name: group.clone(),
-                    group: group.clone(),
-                    label: label.or_else(|| Some(group.clone())),
-                    vars,
-                });
-            }
+                .map(str::to_string),
+            vars: role_vars(spec),
+        };
+        if let Some(csv_rel) = spec.get("from").and_then(Value::as_str) {
+            role_list.extend(roles_from_csv(&base, &base_dir.join(csv_rel))?);
+        } else if let Some(count) = spec.get("count").and_then(Value::as_u64) {
+            role_list.extend(roles_from_count(&base, count));
+        } else {
+            role_list.push(base.into_info(base.label.clone().or_else(|| Some(base.group.clone()))));
         }
     }
     Ok((role_list, max_rounds))
+}
+
+// One role group's declared defaults: static `vars` and `label` shared by every generated role.
+struct RoleTemplate {
+    group: String,
+    label: Option<String>,
+    vars: BTreeMap<String, String>,
+}
+
+impl RoleTemplate {
+    fn into_info(&self, label: Option<String>) -> RoleInfo {
+        RoleInfo {
+            name: self.group.clone(),
+            group: self.group.clone(),
+            label,
+            vars: self.vars.clone(),
+        }
+    }
+}
+
+fn role_vars(spec: &Value) -> BTreeMap<String, String> {
+    let mut vars = BTreeMap::new();
+    if let Some(vm) = spec.get("vars").and_then(Value::as_object) {
+        for (k, v) in vm {
+            let val = match v.as_str() {
+                Some(s) => s.to_string(),
+                None => v.to_string(),
+            };
+            vars.insert(k.clone(), val);
+        }
+    }
+    vars
+}
+
+// Expand a group from a CSV: one role per data row, `label` column fills the display name.
+fn roles_from_csv(base: &RoleTemplate, csv_path: &Path) -> Result<Vec<RoleInfo>> {
+    let mut records = csv::read_csv(csv_path)?;
+    if records.is_empty() {
+        anyhow::bail!("CSV `{}` is empty", csv_path.display());
+    }
+    let header = records.remove(0);
+    let label_at = header.iter().position(|h| h == "label");
+    let mut out = Vec::with_capacity(records.len());
+    for (idx, row) in records.into_iter().enumerate() {
+        let name = format!("{}_{idx}", base.group);
+        let mut vars = base.vars.clone();
+        let mut label = base.label.clone();
+        for (i, (col, val)) in header.iter().zip(row).enumerate() {
+            if label_at == Some(i) {
+                label = Some(val);
+            } else {
+                vars.insert(col.clone(), val);
+            }
+        }
+        out.push(RoleInfo {
+            name,
+            group: base.group.clone(),
+            label,
+            vars,
+        });
+    }
+    Ok(out)
+}
+
+// Expand a group by `count`: sequential names with `{{index}}` / `{{name}}` interpolated in the label.
+fn roles_from_count(base: &RoleTemplate, count: u64) -> Vec<RoleInfo> {
+    (0..count)
+        .map(|idx| {
+            let name = format!("{}_{idx}", base.group);
+            let mut vars = base.vars.clone();
+            vars.insert("name".into(), name.clone());
+            vars.insert("index".into(), idx.to_string());
+            let label = base
+                .label
+                .as_deref()
+                .map(|p| {
+                    p.replace("{{index}}", &idx.to_string())
+                        .replace("{{name}}", &name)
+                })
+                .or_else(|| Some(name.clone()));
+            RoleInfo {
+                name,
+                group: base.group.clone(),
+                label,
+                vars,
+            }
+        })
+        .collect()
 }

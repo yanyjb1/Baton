@@ -1,6 +1,6 @@
 // Scan `{{...}}` template bodies into text runs and tags, plus the keyword-neutral tag classifiers
 // (action / template / block prefixes) shared by render, check, format and menu expansion.
-use crate::score::syntax::lexicon::{self as keyword, Style};
+use crate::score::syntax::lexicon::{self as keyword, Keyword, Style};
 
 // One scanned piece: literal text before the tag, the tag's trimmed inner, and its raw inner (spacing kept).
 pub struct Piece<'a> {
@@ -12,58 +12,47 @@ pub struct Piece<'a> {
 // Yield `(text, Some(tag))` for each `{{tag}}`, finally `(tail, None)`. An unclosed `{{` folds its
 // remainder into the tail so no bytes are lost.
 pub fn pieces(body: &str) -> impl Iterator<Item = Piece<'_>> {
-    std::iter::from_fn({
-        let mut rest = body;
-        let mut done = false;
-        move || {
-            if done {
-                return None;
-            }
-            match rest.find("{{") {
-                Some(start) => {
-                    let after = &rest[start + 2..];
-                    match after.find("}}") {
-                        Some(end) => {
-                            let inner = &after[..end];
-                            let piece = Piece {
-                                text: &rest[..start],
-                                tag: Some(inner.trim()),
-                                raw: inner,
-                            };
-                            rest = &after[end + 2..];
-                            Some(piece)
-                        }
-                        None => {
-                            done = true;
-                            let tail = &rest[start..];
-                            Some(Piece {
-                                text: tail,
-                                tag: None,
-                                raw: tail,
-                            })
-                        }
-                    }
-                }
-                None => {
-                    done = true;
-                    Some(Piece {
-                        text: rest,
-                        tag: None,
-                        raw: rest,
-                    })
-                }
-            }
+    let mut rest = body;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
         }
+        let tail = Piece {
+            text: rest,
+            tag: None,
+            raw: rest,
+        };
+        let Some(start) = rest.find("{{") else {
+            done = true;
+            return Some(tail);
+        };
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            done = true;
+            return Some(Piece {
+                text: &rest[start..],
+                tag: None,
+                raw: &rest[start..],
+            });
+        };
+        let inner = &after[..end];
+        let piece = Piece {
+            text: &rest[..start],
+            tag: Some(inner.trim()),
+            raw: inner,
+        };
+        rest = &after[end + 2..];
+        Some(piece)
     })
 }
 
-// Strip a leading keyword prefix in any style; returns the remainder after the matched spelling.
-fn strip_kw<'a>(tag: &'a str, table: &[keyword::Keyword]) -> Option<&'a str> {
-    table.iter().find_map(|k| {
-        tag.strip_prefix(k.zh)
-            .or_else(|| tag.strip_prefix(k.en))
-            .or_else(|| tag.strip_prefix(k.score))
-    })
+// Strip a leading keyword spelling in any style, returning the remainder after the matched prefix.
+fn strip_kw<'a>(tag: &'a str, table: &[Keyword]) -> Option<&'a str> {
+    table
+        .iter()
+        .flat_map(Keyword::aliases)
+        .find_map(|spelling| tag.strip_prefix(spelling))
 }
 
 // `NAME` from an `动作.NAME` / `action.NAME` / `cue.NAME` tag, or None.
@@ -84,7 +73,7 @@ pub enum Block<'a> {
     Close(&'static str),
 }
 
-fn tag_kw(zh: &str) -> &'static keyword::Keyword {
+fn tag_kw(zh: &str) -> &'static Keyword {
     keyword::TEMPLATE_TAGS
         .iter()
         .find(|k| k.zh == zh)
@@ -94,25 +83,26 @@ fn tag_kw(zh: &str) -> &'static keyword::Keyword {
 // Classify `如果`/`if`, `遍历`/`each`, `否则`/`else`, and their `/`-closing forms. Openers (如果/遍历)
 // accept a trailing header; closers and `否则` match the bare spelling exactly.
 pub fn block(tag: &str) -> Option<Block<'_>> {
+    let bare = |kw: &Keyword, s: &str| kw.aliases().any(|a| a == s);
     if let Some(rest) = tag.strip_prefix('/') {
         let kw = [tag_kw("如果"), tag_kw("遍历")]
             .into_iter()
-            .find(|k| rest == k.zh || rest == k.en)?;
+            .find(|k| bare(k, rest))?;
         return Some(Block::Close(kw.zh));
     }
-    let else_kw = tag_kw("否则");
-    if tag == else_kw.zh || tag == else_kw.en {
+    if bare(tag_kw("否则"), tag) {
         return Some(Block::Else);
     }
     for zh in ["如果", "遍历"] {
         let kw = tag_kw(zh);
-        let Some(head) = tag.strip_prefix(kw.zh).or_else(|| tag.strip_prefix(kw.en)) else {
+        let Some(head) = kw.aliases().find_map(|a| tag.strip_prefix(a)) else {
             continue;
         };
+        let head = head.trim();
         return Some(if zh == "如果" {
-            Block::If(head.trim())
+            Block::If(head)
         } else {
-            Block::Each(head.trim())
+            Block::Each(head)
         });
     }
     None
@@ -134,16 +124,13 @@ pub fn block_kw(zh: &str, style: Style) -> &'static str {
 
 // Extract all action names from `{{动作.NAME}}`, `{{action.NAME}}`, or `{{cue.NAME}}` placeholders inside a template.
 pub fn action_refs(template: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for piece in pieces(template) {
-        let Some(tag) = piece.tag else {
-            break;
+    let mut out: Vec<String> = Vec::new();
+    for tag in pieces(template).filter_map(|p| p.tag) {
+        let Some(name) = action_name(tag).map(str::trim) else {
+            continue;
         };
-        if let Some(name) = action_name(tag) {
-            let name = name.trim();
-            if !name.is_empty() && !out.iter().any(|s| s == name) {
-                out.push(name.to_string());
-            }
+        if !name.is_empty() && !out.iter().any(|s| s == name) {
+            out.push(name.to_string());
         }
     }
     out

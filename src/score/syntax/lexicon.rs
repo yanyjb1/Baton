@@ -84,11 +84,16 @@ impl Keyword {
         }
     }
 
-    // True when `key` equals 中文, or any `|`-separated alias of the English / Score spellings.
+    // Every accepted spelling of this keyword, splitting the `|`-joined alias strings.
+    pub fn aliases(&self) -> impl Iterator<Item = &'static str> {
+        [self.zh, self.en, self.score]
+            .into_iter()
+            .flat_map(|spelling| spelling.split('|'))
+    }
+
+    // True when `key` equals one of the three declared styles or any of their aliases.
     pub fn matches(&self, key: &str) -> bool {
-        key == self.zh
-            || self.en.split('|').any(|a| a == key)
-            || self.score.split('|').any(|a| a == key)
+        self.aliases().any(|alias| alias == key)
     }
 }
 
@@ -97,20 +102,31 @@ pub struct Category {
     pub items: &'static [Keyword],
 }
 
-const fn kw(
+const fn kw_with(
     zh: &'static str,
     en: &'static str,
     score: &'static str,
     desc: &'static str,
+    rng: bool,
+    op: Option<OpId>,
 ) -> Keyword {
     Keyword {
         zh,
         en,
         score,
         desc,
-        rng: false,
-        op: None,
+        rng,
+        op,
     }
+}
+
+const fn kw(
+    zh: &'static str,
+    en: &'static str,
+    score: &'static str,
+    desc: &'static str,
+) -> Keyword {
+    kw_with(zh, en, score, desc, false, None)
 }
 
 const fn op_kw(
@@ -120,14 +136,7 @@ const fn op_kw(
     desc: &'static str,
     op: OpId,
 ) -> Keyword {
-    Keyword {
-        zh,
-        en,
-        score,
-        desc,
-        rng: false,
-        op: Some(op),
-    }
+    kw_with(zh, en, score, desc, false, Some(op))
 }
 
 const fn rng_op_kw(
@@ -137,14 +146,7 @@ const fn rng_op_kw(
     desc: &'static str,
     op: OpId,
 ) -> Keyword {
-    Keyword {
-        zh,
-        en,
-        score,
-        desc,
-        rng: true,
-        op: Some(op),
-    }
+    kw_with(zh, en, score, desc, true, Some(op))
 }
 
 // Top-level sections of a `.score.yml`.
@@ -458,47 +460,6 @@ pub const LITERALS: &[Keyword] = &[
     kw("all", "all", "all", "全部目标（说.对象 默认）"),
 ];
 
-pub const TOP_KEYS_CAT: Category = Category {
-    title: "顶层段落",
-    items: TOP_KEYS,
-};
-pub const STEP_CAT: Category = Category {
-    title: "步骤关键字",
-    items: STEP_KEYS,
-};
-pub const FIELD_CAT: Category = Category {
-    title: "步骤子字段",
-    items: FIELD_KEYS,
-};
-pub const OPERATOR_CAT: Category = Category {
-    title: "内置算子",
-    items: OPERATORS,
-};
-pub const GRAPH_CAT: Category = Category {
-    title: "关系图算子",
-    items: GRAPH_OPS,
-};
-pub const QUERY_CAT: Category = Category {
-    title: "表达式查询函数",
-    items: QUERY_FUNCS,
-};
-pub const TAG_CAT: Category = Category {
-    title: "模板块标签",
-    items: TEMPLATE_TAGS,
-};
-pub const PREFIX_CAT: Category = Category {
-    title: "模板前缀",
-    items: TEMPLATE_PREFIXES,
-};
-pub const NAMESPACE_CAT: Category = Category {
-    title: "路径命名空间",
-    items: NAMESPACES,
-};
-pub const LITERAL_CAT: Category = Category {
-    title: "字面量",
-    items: LITERALS,
-};
-
 pub const ROLE_FIELDS: &[Keyword] = &[
     kw(
         "名|name",
@@ -521,40 +482,52 @@ pub const ROLE_FIELDS: &[Keyword] = &[
     kw("最新", "latest", "echo", "该角色最近一次回复文本"),
 ];
 
-pub const ROLE_FIELD_CAT: Category = Category {
-    title: "内置角色字段",
-    items: ROLE_FIELDS,
-};
-
 pub const CATEGORIES: &[Category] = &[
-    TOP_KEYS_CAT,
-    STEP_CAT,
-    FIELD_CAT,
-    OPERATOR_CAT,
-    GRAPH_CAT,
-    QUERY_CAT,
-    TAG_CAT,
-    PREFIX_CAT,
-    NAMESPACE_CAT,
-    ROLE_FIELD_CAT,
-    LITERAL_CAT,
+    Category {
+        title: "顶层段落",
+        items: TOP_KEYS,
+    },
+    Category {
+        title: "步骤关键字",
+        items: STEP_KEYS,
+    },
+    Category {
+        title: "步骤子字段",
+        items: FIELD_KEYS,
+    },
+    Category {
+        title: "内置算子",
+        items: OPERATORS,
+    },
+    Category {
+        title: "关系图算子",
+        items: GRAPH_OPS,
+    },
+    Category {
+        title: "表达式查询函数",
+        items: QUERY_FUNCS,
+    },
+    Category {
+        title: "模板块标签",
+        items: TEMPLATE_TAGS,
+    },
+    Category {
+        title: "模板前缀",
+        items: TEMPLATE_PREFIXES,
+    },
+    Category {
+        title: "路径命名空间",
+        items: NAMESPACES,
+    },
+    Category {
+        title: "内置角色字段",
+        items: ROLE_FIELDS,
+    },
+    Category {
+        title: "字面量",
+        items: LITERALS,
+    },
 ];
-
-// Step + sub-field combined table used by nested-line keyword conversion.
-pub fn inner_keys() -> Vec<Keyword> {
-    STEP_KEYS
-        .iter()
-        .chain(FIELD_KEYS.iter())
-        .map(|k| Keyword {
-            zh: k.zh,
-            en: k.en,
-            score: k.score,
-            desc: k.desc,
-            rng: k.rng,
-            op: k.op,
-        })
-        .collect()
-}
 
 pub fn is_rng_op(name: &str) -> bool {
     OPERATORS
@@ -563,15 +536,15 @@ pub fn is_rng_op(name: &str) -> bool {
         .any(|k| k.rng && k.matches(name))
 }
 
-// Resolve a spelled operator name (any style alias) to its stable `OpId`.
+// Resolve any style spelling of a built-in role field to its canonical storage key.
 pub fn resolve_role_field(key: &str) -> Option<&'static str> {
-    match key {
-        "名" | "name" | "part" => Some("name"),
-        "组" | "group" | "section" => Some("group"),
-        "显示" | "label" | "mark" => Some("label"),
-        "最新" | "latest" | "echo" => Some("最新"),
-        _ => None,
-    }
+    let k = ROLE_FIELDS.iter().find(|k| k.matches(key))?;
+    Some(if k.zh.contains('|') { k.en } else { k.zh })
+}
+
+// Canonical `zh` root for a leading path segment, or None for a local variable.
+pub fn namespace_root(seg: &str) -> Option<&'static str> {
+    NAMESPACES.iter().find(|k| k.matches(seg)).map(|k| k.zh)
 }
 
 pub fn resolve_op(name: &str) -> Option<OpId> {

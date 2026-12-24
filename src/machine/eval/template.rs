@@ -1,3 +1,4 @@
+// Template rendering: expand placeholders, nested `{{模板.*}}` calls, and `{{遍历}}/{{如果}}` blocks.
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
@@ -8,32 +9,11 @@ use crate::machine::eval::source::{eval_call, resolve_source, resolve_value, Sco
 use crate::machine::ops::value::value_to_display;
 use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::schema::{parse_source_str, TemplateSpec};
-use crate::score::syntax::brace::{self, Block, Piece};
+use crate::score::syntax::brace;
 use crate::score::syntax::expr::split_args;
+use crate::score::syntax::template::{parse, Node};
 
 const MAX_TEMPLATE_DEPTH: usize = 8;
-
-#[derive(Debug)]
-enum Node {
-    Text(String),
-    Placeholder(String),
-    If {
-        cond: String,
-        then_nodes: Vec<Node>,
-        else_nodes: Vec<Node>,
-    },
-    Each {
-        source: String,
-        bind: String,
-        body: Vec<Node>,
-    },
-}
-
-enum Stop {
-    Close,
-    Else,
-    End,
-}
 
 // Render a template body by expanding placeholders, nested `{{模板.*}}` calls, and `{{遍历}}/{{如果}}` blocks.
 pub fn render_template(
@@ -55,53 +35,10 @@ fn render_with_depth(
     if depth > MAX_TEMPLATE_DEPTH {
         return String::new();
     }
-    let (nodes, _) = parse_nodes(&mut brace::pieces(body));
+    let Ok(nodes) = parse(body) else {
+        return String::new();
+    };
     render_nodes(templates, cp, &nodes, scope, depth)
-}
-
-// Recursively build nodes from scanned pieces; block openers recurse until their closer marks a Stop.
-fn parse_nodes<'a>(pieces: &mut impl Iterator<Item = Piece<'a>>) -> (Vec<Node>, Stop) {
-    let mut nodes = Vec::new();
-    while let Some(piece) = pieces.next() {
-        if !piece.text.is_empty() {
-            nodes.push(Node::Text(piece.text.to_string()));
-        }
-        let Some(tag) = piece.tag else {
-            break;
-        };
-        match brace::block(tag) {
-            Some(Block::Close(_)) => return (nodes, Stop::Close),
-            Some(Block::Else) => return (nodes, Stop::Else),
-            Some(Block::If(cond)) => {
-                let (then_nodes, stop) = parse_nodes(pieces);
-                let else_nodes = match stop {
-                    Stop::Else => parse_nodes(pieces).0,
-                    _ => Vec::new(),
-                };
-                nodes.push(Node::If {
-                    cond: cond.to_string(),
-                    then_nodes,
-                    else_nodes,
-                });
-            }
-            Some(Block::Each(header)) => {
-                let (source, bind) = parse_each_header(header);
-                let (body, _) = parse_nodes(pieces);
-                nodes.push(Node::Each { source, bind, body });
-            }
-            None => nodes.push(Node::Placeholder(tag.to_string())),
-        }
-    }
-    (nodes, Stop::End)
-}
-
-fn parse_each_header(rest: &str) -> (String, String) {
-    let rest = rest.trim();
-    if let Some((bind, src)) = rest.split_once(" in ") {
-        (src.trim().to_string(), bind.trim().to_string())
-    } else {
-        (rest.to_string(), "项".to_string())
-    }
 }
 
 fn render_nodes(

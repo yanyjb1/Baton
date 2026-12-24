@@ -57,3 +57,8 @@ pub fn static_segs(path: &str) -> Vec<String> {
         })
         .collect()
 }
+
+// True when `path` is a bare local variable name rather than a namespaced or indexed path.
+pub fn is_local(path: &str) -> bool {
+    !path.contains('.') && !path.contains('[')
+}

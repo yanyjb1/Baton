@@ -9,26 +9,23 @@ use serde_json::{json, Value};
 
 use crate::machine::emit::{relation_logs, LogData, MissingItem, UnmatchedItem};
 use crate::machine::eval::reply::{parse_reply, MatchedAction};
-use crate::machine::exec::block::BlockTable;
-use crate::machine::exec::step::mutate::exec_inline_block;
+use crate::machine::exec::step::mutate::exec_action;
 use crate::machine::state::checkpoint::{Checkpoint, PendingRetry, PendingWake};
 use crate::score::schema::Score;
 
 fn handle_wake_result(
     score: &Score,
-    blocks: &BlockTable,
     cp: &mut Checkpoint,
     pending: &PendingWake,
     result: Option<&Value>,
 ) -> Result<()> {
     let replies = read_wake_replies(result)?;
-    apply_wake_replies(score, blocks, cp, pending, &replies)
+    apply_wake_replies(score, cp, pending, &replies)
 }
 
 // Settle one re-asked role's fresh reply through the same action pipeline as a wake.
 pub(crate) fn apply_retry_reply(
     score: &Score,
-    blocks: &BlockTable,
     cp: &mut Checkpoint,
     pending: &PendingRetry,
     replies: &BTreeMap<String, String>,
@@ -73,7 +70,7 @@ pub(crate) fn apply_retry_reply(
     for act_name in &pending.action_order {
         if let Some(instances) = matched.get(act_name) {
             for inst in instances {
-                settle_action(score, blocks, cp, role_name, act_name, inst)?;
+                settle_action(score, cp, role_name, act_name, inst)?;
             }
         }
     }
@@ -82,7 +79,6 @@ pub(crate) fn apply_retry_reply(
 
 fn handle_retry_result(
     score: &Score,
-    blocks: &BlockTable,
     cp: &mut Checkpoint,
     pending: &PendingRetry,
     result: Option<&Value>,
@@ -96,13 +92,12 @@ fn handle_retry_result(
         return Ok(());
     }
     let replies = read_wake_replies(result)?;
-    apply_retry_reply(score, blocks, cp, pending, &replies)
+    apply_retry_reply(score, cp, pending, &replies)
 }
 
-// Log one matched action instance, bind its {role, slots} scope, run its inline block, emit relation deltas.
+// Log one matched action instance, bind its {role, slots} scope, run its body, emit relation deltas.
 fn settle_action(
     score: &Score,
-    blocks: &BlockTable,
     cp: &mut Checkpoint,
     role: &str,
     act_name: &str,
@@ -120,15 +115,8 @@ fn settle_action(
         scope.insert(k.clone(), v.clone());
     }
     let mut rel_log = Vec::new();
-    exec_inline_block(
-        score,
-        blocks,
-        cp,
-        &format!("act:{act_name}"),
-        &mut scope,
-        &mut rel_log,
-    )
-    .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
+    exec_action(score, cp, act_name, &mut scope, &mut rel_log)
+        .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
     if cp.log_relations {
         for log in relation_logs(cp.round, rel_log) {
             cp.pending_logs.push_back(log);
@@ -139,7 +127,6 @@ fn settle_action(
 
 pub(crate) fn handle_result(
     score: &Score,
-    blocks: &BlockTable,
     cp: &mut Checkpoint,
     call: &str,
     pending_wake: PendingWake,
@@ -147,9 +134,9 @@ pub(crate) fn handle_result(
     result: Option<&Value>,
 ) -> Result<()> {
     match call {
-        "wake" => handle_wake_result(score, blocks, cp, &pending_wake, result),
+        "wake" => handle_wake_result(score, cp, &pending_wake, result),
         "retry" => match pending_retry {
-            Some(p) => handle_retry_result(score, blocks, cp, &p, result),
+            Some(p) => handle_retry_result(score, cp, &p, result),
             None => Ok(()),
         },
         _ => Ok(()),
@@ -194,7 +181,6 @@ fn read_wake_replies(result: Option<&Value>) -> Result<BTreeMap<String, String>>
 // Apply a wake's replies: parse each role's actions in declared order, settle, and log missing required actions.
 pub(crate) fn apply_wake_replies(
     score: &Score,
-    blocks: &BlockTable,
     cp: &mut Checkpoint,
     pending: &PendingWake,
     replies: &BTreeMap<String, String>,
@@ -247,7 +233,7 @@ pub(crate) fn apply_wake_replies(
         for (role_name, matched) in &parsed_by_role {
             if let Some(instances) = matched.get(act_name) {
                 for inst in instances {
-                    settle_action(score, blocks, cp, role_name, act_name, inst)?;
+                    settle_action(score, cp, role_name, act_name, inst)?;
                 }
             }
         }
