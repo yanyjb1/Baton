@@ -4,12 +4,10 @@ use serde_json::{json, Value};
 
 use crate::exec::flow::block::BlockTable;
 use crate::lang::core::eval::{eval_expr_str_checked, eval_expr_str_mut_checked, truthy};
+use crate::lang::operator::builtin::{as_num, str_list};
+use crate::lang::source::{resolve_data_value, resolve_source, resolve_value, Scope};
 use crate::score::schema::{Cond, NewRecordStep, Score, Step};
 use crate::state::checkpoint::Checkpoint;
-use crate::lang::operator::builtin::as_num;
-use crate::lang::source::{
-    resolve_data_value, resolve_source, resolve_value, Scope,
-};
 use crate::state::paths::{parse_segments, read_path, write_path};
 
 // One actual edge addition or removal emitted to events.jsonl without entering checkpoint state.
@@ -49,7 +47,7 @@ pub fn exec_mut_step(
                         .and_then(|g| g.get(&segs[2]))
                         .map(Vec::as_slice)
                         .unwrap_or(&[]);
-                    let new_tos = adj_str_list(&val);
+                    let new_tos = str_list(&val);
                     diff_adj(&segs[1], &segs[2], old_tos, &new_tos, rel_log);
                 }
             }
@@ -195,14 +193,14 @@ fn diff_rel_graph(
     let empty = BTreeMap::new();
     let old_graph = cp.relations.get(relation).unwrap_or(&empty);
     for (from, old_tos) in old_graph {
-        let new_tos = next_map.get(from).map(adj_str_list).unwrap_or_default();
+        let new_tos = next_map.get(from).map(str_list).unwrap_or_default();
         diff_adj(relation, from, old_tos, &new_tos, rel_log);
     }
     for (from, val) in next_map {
         if old_graph.contains_key(from) {
             continue;
         }
-        let new_tos = adj_str_list(val);
+        let new_tos = str_list(val);
         diff_adj(relation, from, &[], &new_tos, rel_log);
     }
 }
@@ -234,16 +232,6 @@ fn diff_adj(
             });
         }
     }
-}
-
-fn adj_str_list(v: &Value) -> Vec<String> {
-    v.as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 // Run a whole action-settlement block inline (no suspension allowed inside an action body).

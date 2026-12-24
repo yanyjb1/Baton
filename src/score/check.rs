@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
+use crate::exec::text::brace::{self, Block};
 use crate::lang::core::eval::{collect_expr_calls, parse_expr};
 use crate::score::lexicon::keyword;
 use crate::score::schema::{Cond, Score, Step};
@@ -144,30 +145,22 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
 // Verify block tags balance so the renderer never hits an unclosed or mismatched 如果/遍历.
 fn check_template_blocks(name: &str, body: &str, errors: &mut Vec<String>) {
     let mut stack: Vec<&str> = Vec::new();
-    let mut rest = body;
-    while let Some(start) = rest.find("{{") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else { break };
-        let tag = after[..end].trim();
-        if tag.starts_with("如果") || tag.starts_with("if") {
-            stack.push("如果");
-        } else if tag.starts_with("遍历") || tag.starts_with("each") {
-            stack.push("遍历");
-        } else if tag == "/如果" || tag == "/遍历" || tag == "/if" || tag == "/each" {
-            let expected = match tag {
-                "/if" => "如果",
-                "/each" => "遍历",
-                _ => &tag[1..],
-            };
-            match stack.pop() {
-                Some(open) if open == expected => {}
-                Some(open) => errors.push(format!(
-                    "模板 `{name}`: `{{{{{tag}}}}}` 与未闭合的 `{open}` 不匹配"
+    for piece in brace::pieces(body) {
+        let Some(tag) = piece.tag else {
+            break;
+        };
+        match brace::block(tag) {
+            Some(Block::If(_)) => stack.push("如果"),
+            Some(Block::Each(_)) => stack.push("遍历"),
+            Some(Block::Close(open)) => match stack.pop() {
+                Some(o) if o == open => {}
+                Some(o) => errors.push(format!(
+                    "模板 `{name}`: `{{{{{tag}}}}}` 与未闭合的 `{o}` 不匹配"
                 )),
                 None => errors.push(format!("模板 `{name}`: `{{{{{tag}}}}}` 多余")),
-            }
+            },
+            _ => {}
         }
-        rest = &after[end + 2..];
     }
     for open in stack {
         errors.push(format!("模板 `{name}`: 有未闭合的 `{open}` 块"));
@@ -221,23 +214,19 @@ fn check_inline_rng(loc: &str, v: &Value, errors: &mut Vec<String>) {
 }
 
 fn check_template_inline_rng(tpl_name: &str, body: &str, errors: &mut Vec<String>) {
-    let mut rest = body;
-    while let Some(start) = rest.find("{{") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else { break };
-        let tag = after[..end].trim();
+    for piece in brace::pieces(body) {
+        let Some(tag) = piece.tag else {
+            break;
+        };
         for k in keyword::OPERATORS.iter().chain(keyword::GRAPH_OPS.iter()) {
             if !k.rng {
                 continue;
             }
             let op = k.zh;
             if tag.contains(&format!("{op}(")) {
-                errors.push(format!(
-                    "模板 `{tpl_name}`: 随机算子 `{op}(...)` 不能在模板里内联调用，请先在步骤里用 `设.调用: {op}`"
-                ));
+                errors.push(format!("模板 `{tpl_name}`: 随机算子 `{op}(...)` 不能在模板里内联调用，请先在步骤里用 `设.调用: {op}`"));
             }
         }
-        rest = &after[end + 2..];
     }
 }
 
@@ -296,22 +285,16 @@ fn collect_calls(steps: &[Step]) -> Vec<String> {
 // Extract all action names from `{{动作.NAME}}`, `{{action.NAME}}`, or `{{cue.NAME}}` placeholders inside a template.
 pub fn extract_action_refs(template: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut rest = template;
-    while let Some(start) = rest.find("{{") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else { break };
-        let tag = after[..end].trim();
-        if let Some(name) = tag
-            .strip_prefix("动作.")
-            .or_else(|| tag.strip_prefix("action."))
-            .or_else(|| tag.strip_prefix("cue."))
-        {
+    for piece in brace::pieces(template) {
+        let Some(tag) = piece.tag else {
+            break;
+        };
+        if let Some(name) = brace::action_name(tag) {
             let name = name.trim();
             if !name.is_empty() && !out.iter().any(|s| s == name) {
                 out.push(name.to_string());
             }
         }
-        rest = &after[end + 2..];
     }
     out
 }

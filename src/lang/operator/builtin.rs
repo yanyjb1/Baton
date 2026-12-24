@@ -2,7 +2,6 @@ use serde_json::{json, Value};
 
 pub use crate::state::rng::Rng;
 
-
 // Pure built-in operators invoked through `设.调用` or inline `函数(...)` calls.
 // RNG operators advance `cp.rng` when invoked via `设.调用`.
 pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
@@ -78,10 +77,11 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 .cloned()
                 .unwrap_or_default();
             let field = args.get(1).and_then(Value::as_str).unwrap_or("");
-            let desc = args
-                .get(2)
-                .and_then(Value::as_str)
-                .is_some_and(|s| s == "降序" || s.eq_ignore_ascii_case("desc") || s.eq_ignore_ascii_case("descending"));
+            let desc = args.get(2).and_then(Value::as_str).is_some_and(|s| {
+                s == "降序"
+                    || s.eq_ignore_ascii_case("desc")
+                    || s.eq_ignore_ascii_case("descending")
+            });
             items.sort_by(|a, b| {
                 let va = if field.is_empty() {
                     a
@@ -152,7 +152,11 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 if let Some(i) = n.as_i64() {
                     json!(i)
                 } else if let Some(f) = n.as_f64() {
-                    if f.is_finite() && f.fract() == 0.0 && f >= i64::MIN as f64 && f <= i64::MAX as f64 {
+                    if f.is_finite()
+                        && f.fract() == 0.0
+                        && f >= i64::MIN as f64
+                        && f <= i64::MAX as f64
+                    {
                         json!(f as i64)
                     } else {
                         Value::Null
@@ -192,13 +196,20 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             },
             _ => Value::Null,
         },
-        other => crate::lang::operator::graph::call_graph_op(other, args, rng).unwrap_or(Value::Null),
+        other => {
+            crate::lang::operator::graph::call_graph_op(other, args, rng).unwrap_or(Value::Null)
+        }
     }
 }
 
 // Build a shuffled pool of `total` items matching the given weight map; remainder goes to `fallback` (or highest-weight key).
 fn weighted_pool(args: &[Value], rng: &mut Rng) -> Value {
-    let total = args.first().and_then(as_num).unwrap_or(0.0).floor().max(0.0) as usize;
+    let total = args
+        .first()
+        .and_then(as_num)
+        .unwrap_or(0.0)
+        .floor()
+        .max(0.0) as usize;
     let Some(weights) = args.get(1).and_then(Value::as_object) else {
         return Value::Array(vec![]);
     };
@@ -280,6 +291,17 @@ pub fn num_json(v: f64) -> Value {
 
 pub(crate) fn as_num(v: &Value) -> Option<f64> {
     v.as_f64()
+}
+
+// Extract the string elements of a JSON array, dropping non-string items.
+pub(crate) fn str_list(v: &Value) -> Vec<String> {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 // Format a JSON value cleanly for prompt templates.

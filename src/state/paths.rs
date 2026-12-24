@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use crate::lang::operator::builtin::str_list;
 use crate::state::checkpoint::Checkpoint;
 
 // Scope holds merged local-frame bindings (`role`, loop vars, action slots).
@@ -48,11 +49,14 @@ pub fn parse_segments(cp: &Checkpoint, path: &str, scope: &Scope) -> Vec<String>
                         .to_string(),
                     _ if k.contains(|c: char| {
                         matches!(c, '+' | '-' | '*' | '/' | '%' | '(' | ')' | ' ')
-                    }) => match crate::lang::core::eval::eval_expr_str(cp, k, scope) {
-                        Value::String(s) => s,
-                        Value::Number(n) => n.to_string(),
-                        _ => k.to_string(),
-                    },
+                    }) =>
+                    {
+                        match crate::lang::core::eval::eval_expr_str(cp, k, scope) {
+                            Value::String(s) => s,
+                            Value::Number(n) => n.to_string(),
+                            _ => k.to_string(),
+                        }
+                    }
                     _ if k.contains('.') => match read_path(cp, k, scope) {
                         Value::String(s) => s,
                         Value::Number(n) => n.to_string(),
@@ -224,12 +228,12 @@ pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Sco
                     if let Value::Object(map) = value {
                         graph.clear();
                         for (k, v) in map {
-                            graph.insert(k, string_list(&v));
+                            graph.insert(k, str_list(&v));
                         }
                     }
                 } else {
                     let from = segs[2].clone();
-                    graph.insert(from, string_list(&value));
+                    graph.insert(from, str_list(&value));
                 }
             }
         }
@@ -241,16 +245,6 @@ pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Sco
             }
         }
     }
-}
-
-fn string_list(v: &Value) -> Vec<String> {
-    v.as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn set_nested(root: &mut Value, segs: &[String], value: Value) {

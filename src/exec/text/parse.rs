@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use crate::exec::text::brace;
 use crate::score::schema::ActionSpec;
 
 // Pure value type annotation on a format slot (`{{n:int}}`, `{{x:float}}`, `{{b:bool}}`).
@@ -45,15 +46,10 @@ pub fn parse_slot_spec(raw: &str) -> Result<(String, SlotKind), String> {
 
 // Extract all declared slots and their value types from an action's `格式` pattern.
 pub fn parse_format_slots(pattern: &str) -> Result<Vec<(String, SlotKind)>, String> {
-    let mut out = Vec::new();
-    let mut rest = pattern;
-    while let Some(start) = rest.find("{{") {
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else { break };
-        out.push(parse_slot_spec(&after[..end])?);
-        rest = &after[end + 2..];
-    }
-    Ok(out)
+    brace::pieces(pattern)
+        .filter_map(|p| p.tag)
+        .map(parse_slot_spec)
+        .collect()
 }
 
 fn parse_slot_value(raw: &str, kind: SlotKind) -> Option<Value> {
@@ -147,24 +143,15 @@ enum PatternPart<'a> {
 
 fn split_pattern(pattern: &str) -> Vec<PatternPart<'_>> {
     let mut parts = Vec::new();
-    let mut rest = pattern;
-    while let Some(start) = rest.find("{{") {
-        if start > 0 {
-            parts.push(PatternPart::Lit(&rest[..start]));
+    for piece in brace::pieces(pattern) {
+        if !piece.text.is_empty() {
+            parts.push(PatternPart::Lit(piece.text));
         }
-        let after = &rest[start + 2..];
-        if let Some(end) = after.find("}}") {
-            let (name, kind) = parse_slot_spec(&after[..end])
-                .unwrap_or_else(|_| (after[..end].trim().to_string(), SlotKind::Str));
+        if let Some(tag) = piece.tag {
+            let (name, kind) =
+                parse_slot_spec(tag).unwrap_or_else(|_| (tag.to_string(), SlotKind::Str));
             parts.push(PatternPart::Slot(name, kind));
-            rest = &after[end + 2..];
-        } else {
-            parts.push(PatternPart::Lit(&rest[start..]));
-            return parts;
         }
-    }
-    if !rest.is_empty() {
-        parts.push(PatternPart::Lit(rest));
     }
     parts
 }
@@ -217,29 +204,14 @@ pub fn format_action_menu(spec: &ActionSpec) -> String {
 // Turn `POST: {{内容}}` or `SCORE: {{分数:int}}` into `POST: <内容>` / `SCORE: <分数>`.
 fn slotize(pattern: &str) -> String {
     let mut out = String::new();
-    let mut rest = pattern;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        match after.find("}}") {
-            Some(end) => {
-                let raw = after[..end].trim();
-                let name = raw
-                    .split_once(':')
-                    .map(|(n, _)| n.trim())
-                    .unwrap_or(raw);
-                out.push('<');
-                out.push_str(name);
-                out.push('>');
-                rest = &after[end + 2..];
-            }
-            None => {
-                out.push_str(&rest[start..]);
-                return out;
-            }
+    for piece in brace::pieces(pattern) {
+        out.push_str(piece.text);
+        if let Some(tag) = piece.tag {
+            let name = tag.split_once(':').map(|(n, _)| n.trim()).unwrap_or(tag);
+            out.push('<');
+            out.push_str(name);
+            out.push('>');
         }
     }
-    out.push_str(rest);
     out
 }
-

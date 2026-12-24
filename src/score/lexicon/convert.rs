@@ -2,6 +2,7 @@
 // keyword registry. User identifiers, comments, indentation, and plain text values stay untouched.
 pub use crate::score::lexicon::keyword::Style;
 
+use crate::exec::text::brace::{self, Block};
 use crate::score::lexicon::keyword::{self, Keyword};
 
 // Convert built-in keywords in `input` to `style`, leaving comments and user data intact.
@@ -28,6 +29,7 @@ pub fn convert_keywords(input: &str, style: Style) -> String {
         }
 
         let (code, comment) = split_trailing_comment(line);
+
         let rewritten = if indent == 0 && !trimmed.starts_with('-') {
             rewrite_key_on_line(code, keyword::TOP_KEYS, style)
         } else {
@@ -234,67 +236,41 @@ fn rewrite_template_tags(line: &str, style: Style) -> String {
         return line.to_string();
     }
     let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-
-    let act_prefix = match style {
-        Style::Zh => "动作.",
-        Style::En => "action.",
-        Style::Score => "cue.",
-    };
-    let tpl_prefix = match style {
-        Style::Zh => "模板.",
-        Style::En => "template.",
-        Style::Score => "sheet.",
-    };
-    let if_kw = if style == Style::Zh { "如果" } else { "if" };
-    let each_kw = if style == Style::Zh { "遍历" } else { "each" };
-
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            out.push_str(&rest[start..]);
-            return out;
+    for piece in brace::pieces(line) {
+        out.push_str(piece.text);
+        let Some(tag) = piece.tag else {
+            break;
         };
-        let raw_tag = &after[..end];
-        let tag = raw_tag.trim();
-        let new_tag = if let Some(name) = tag
-            .strip_prefix("动作.")
-            .or_else(|| tag.strip_prefix("action."))
-            .or_else(|| tag.strip_prefix("cue."))
-        {
-            format!("{act_prefix}{name}")
-        } else if let Some(name) = tag
-            .strip_prefix("模板.")
-            .or_else(|| tag.strip_prefix("template."))
-            .or_else(|| tag.strip_prefix("sheet."))
-        {
-            format!("{tpl_prefix}{name}")
-        } else if tag == "/如果" || tag == "/if" {
-            format!("/{if_kw}")
-        } else if tag == "/遍历" || tag == "/each" {
-            format!("/{each_kw}")
-        } else if tag == "否则" || tag == "else" {
-            if style == Style::Zh { "否则".to_string() } else { "else".to_string() }
-        } else if let Some(cond) = tag
-            .strip_prefix("如果 ")
-            .or_else(|| tag.strip_prefix("if "))
-        {
-            format!("{if_kw} {}", rewrite_expr_funcs(cond, style))
-        } else if let Some(body) = tag
-            .strip_prefix("遍历 ")
-            .or_else(|| tag.strip_prefix("each "))
-        {
-            format!("{each_kw} {}", rewrite_expr_funcs(body, style))
+        let new_tag = if let Some(name) = brace::action_name(tag) {
+            format!("{}.{name}", brace::prefix_kw("动作", style))
+        } else if let Some(name) = brace::template_name(tag) {
+            format!("{}.{name}", brace::prefix_kw("模板", style))
         } else {
-            rewrite_expr_funcs(raw_tag, style)
+            match brace::block(tag) {
+                Some(Block::Close("如果")) => format!("/{}", brace::block_kw("如果", style)),
+                Some(Block::Close("遍历")) => format!("/{}", brace::block_kw("遍历", style)),
+                Some(Block::Else) => brace::block_kw("否则", style).to_string(),
+                Some(Block::If(cond)) => {
+                    format!(
+                        "{} {}",
+                        brace::block_kw("如果", style),
+                        rewrite_expr_funcs(cond, style)
+                    )
+                }
+                Some(Block::Each(body)) => {
+                    format!(
+                        "{} {}",
+                        brace::block_kw("遍历", style),
+                        rewrite_expr_funcs(body, style)
+                    )
+                }
+                _ => rewrite_expr_funcs(piece.raw, style),
+            }
         };
         out.push_str("{{");
         out.push_str(&new_tag);
         out.push_str("}}");
-        rest = &after[end + 2..];
     }
-    out.push_str(rest);
     out
 }
 
@@ -361,6 +337,7 @@ fn rewrite_expr_keys_line(code: &str, style: Style) -> String {
         }
     }
     let rest = &code[pos..];
+
     // `each` loop header: `<bind> in <source>:` where source may hold builtin calls.
     if let Some(idx) = rest.find(" in ") {
         if rest.ends_with(':') && idx > 0 && rest[..idx].chars().all(is_key_char) {
@@ -387,14 +364,19 @@ fn rewrite_expr_keys_line(code: &str, style: Style) -> String {
     if !matches!(key, "设" | "set" | "算" | "expr" | "条件" | "condition") {
         return code.to_string();
     }
-    format!("{}:{}", &code[..pos + key_len], rewrite_expr_value(&after[1..], style))
+    format!(
+        "{}:{}",
+        &code[..pos + key_len],
+        rewrite_expr_value(&after[1..], style)
+    )
 }
 
 // Peel one pair of wrapping YAML quotes, rewrite builtin calls inside, then restore the quotes.
 fn rewrite_expr_value(value: &str, style: Style) -> String {
     let trimmed = value.trim_start();
     let lead = &value[..value.len() - trimmed.len()];
-    let (quote, inner) = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+    let (quote, inner) = if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"')
+    {
         (Some('"'), &trimmed[1..trimmed.len() - 1])
     } else if trimmed.len() >= 2 && trimmed.starts_with('\'') && trimmed.ends_with('\'') {
         (Some('\''), &trimmed[1..trimmed.len() - 1])

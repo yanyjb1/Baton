@@ -5,9 +5,10 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::exec::flow::block::BlockTable;
 use crate::engine::protocol::driver::advance;
 use crate::engine::protocol::settle::{apply_retry_reply, apply_wake_replies};
+use crate::exec::flow::block::BlockTable;
+use crate::exec::text::brace;
 use crate::exec::text::parse::{parse_slot_spec, SlotKind};
 use crate::score::schema::{ActionSpec, Score};
 use crate::state::checkpoint::{init_checkpoint, Checkpoint};
@@ -38,8 +39,12 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
     let blocks = BlockTable::from_score(score);
     let role_names: Vec<String> = (1..=opts.roles.max(1)).map(|i| format!("r{i}")).collect();
     let mut params = normalize_params(&opts.params);
-    params.entry("rounds".into()).or_insert_with(|| json!(opts.rounds));
-    params.entry("seed".into()).or_insert_with(|| json!(opts.seed));
+    params
+        .entry("rounds".into())
+        .or_insert_with(|| json!(opts.rounds));
+    params
+        .entry("seed".into())
+        .or_insert_with(|| json!(opts.seed));
     let effective_rounds = params
         .get("rounds")
         .and_then(Value::as_u64)
@@ -87,7 +92,10 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
             let frame: Value = serde_json::from_str(line).context("parsing engine frame")?;
             let call = frame.get("call").and_then(Value::as_str).unwrap_or("");
             if call == "log" {
-                let data = frame.get("args").and_then(|a| a.get("data")).unwrap_or(&Value::Null);
+                let data = frame
+                    .get("args")
+                    .and_then(|a| a.get("data"))
+                    .unwrap_or(&Value::Null);
                 let kind = data.get("type").and_then(Value::as_str).unwrap_or("custom");
                 *logs.entry(kind.to_string()).or_default() += 1;
                 if kind == "unmatched" {
@@ -123,21 +131,22 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
                 if let Some(pending) = cp.pending_wake.take() {
                     let mut replies = BTreeMap::new();
                     for role in &pending.roles {
-                        let reply = take_script_reply(
-                            &script,
-                            &mut script_used,
-                            cp.round,
-                            role,
-                            "wake",
-                        )
-                        .unwrap_or_else(|| {
-                            default_mock_reply(score, &pending.action_order, role, cp.round)
-                        });
+                        let reply =
+                            take_script_reply(&script, &mut script_used, cp.round, role, "wake")
+                                .unwrap_or_else(|| {
+                                    default_mock_reply(score, &pending.action_order, role, cp.round)
+                                });
                         replies.insert(role.clone(), reply);
                     }
                     out_buf.clear();
                     apply_wake_replies(score, &blocks, &mut cp, &pending, &replies, &mut out_buf)?;
-                    drain_logs(&out_buf, &mut logs, &mut unmatched_count, &mut missing_required_count, opts.verbose)?;
+                    drain_logs(
+                        &out_buf,
+                        &mut logs,
+                        &mut unmatched_count,
+                        &mut missing_required_count,
+                        opts.verbose,
+                    )?;
                 }
             }
             Some("retry") => {
@@ -156,7 +165,13 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
                     replies.insert(pending.role.clone(), reply);
                     out_buf.clear();
                     apply_retry_reply(score, &blocks, &mut cp, &pending, &replies, &mut out_buf)?;
-                    drain_logs(&out_buf, &mut logs, &mut unmatched_count, &mut missing_required_count, opts.verbose)?;
+                    drain_logs(
+                        &out_buf,
+                        &mut logs,
+                        &mut unmatched_count,
+                        &mut missing_required_count,
+                        opts.verbose,
+                    )?;
                 }
             }
             Some("say") | Some("probe") => {}
@@ -230,25 +245,19 @@ fn default_mock_reply(score: &Score, action_order: &[String], role: &str, round:
 
 fn render_mock_action(spec: &ActionSpec, role: &str, round: usize) -> String {
     let mut out = String::with_capacity(spec.格式.len() + 16);
-    let mut rest = spec.格式.as_str();
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        let Some(end) = after.find("}}") else {
-            out.push_str(&rest[start..]);
-            return out;
-        };
-        let (_slot_name, kind) = parse_slot_spec(after[..end].trim())
-            .unwrap_or((after[..end].trim().to_string(), SlotKind::Str));
-        let val = match kind {
-            SlotKind::Int | SlotKind::Float => round.to_string(),
-            SlotKind::Bool => "true".to_string(),
-            SlotKind::Str => format!("mock_{role}_r{round}"),
-        };
-        out.push_str(&val);
-        rest = &after[end + 2..];
+    for piece in brace::pieces(&spec.格式) {
+        out.push_str(piece.text);
+        if let Some(tag) = piece.tag {
+            let (_slot_name, kind) =
+                parse_slot_spec(tag).unwrap_or((tag.to_string(), SlotKind::Str));
+            let val = match kind {
+                SlotKind::Int | SlotKind::Float => round.to_string(),
+                SlotKind::Bool => "true".to_string(),
+                SlotKind::Str => format!("mock_{role}_r{round}"),
+            };
+            out.push_str(&val);
+        }
     }
-    out.push_str(rest);
     out
 }
 
@@ -257,7 +266,11 @@ fn normalize_params(params: &BTreeMap<String, Value>) -> BTreeMap<String, Value>
     let mut out = params.clone();
     for v in out.values_mut() {
         if let Value::String(s) = v {
-            if let Some(inner) = s.trim().strip_prefix("{{").and_then(|r| r.strip_suffix("}}")) {
+            if let Some(inner) = s
+                .trim()
+                .strip_prefix("{{")
+                .and_then(|r| r.strip_suffix("}}"))
+            {
                 if !inner.contains("{{") && !inner.contains("}}") {
                     *v = Value::String(inner.trim().to_string());
                 }
@@ -280,7 +293,10 @@ fn drain_logs(
             continue;
         }
         let frame: Value = serde_json::from_str(line).context("parsing reply log frame")?;
-        let data = frame.get("args").and_then(|a| a.get("data")).unwrap_or(&Value::Null);
+        let data = frame
+            .get("args")
+            .and_then(|a| a.get("data"))
+            .unwrap_or(&Value::Null);
         let kind = data.get("type").and_then(Value::as_str).unwrap_or("custom");
         *logs.entry(kind.to_string()).or_default() += 1;
         if kind == "unmatched" {
@@ -327,7 +343,11 @@ fn print_summary(
     missing_required_count: usize,
     summaries: &[String],
 ) {
-    println!("rehearsal ok: stop_round={} steps={steps} roles={}", cp.round, cp.ordered_roles().len());
+    println!(
+        "rehearsal ok: stop_round={} steps={steps} roles={}",
+        cp.round,
+        cp.ordered_roles().len()
+    );
     println!("calls: {calls:?}");
     println!("logs: {logs:?}");
     println!("issues: unmatched={unmatched_count} missing_required={missing_required_count}");

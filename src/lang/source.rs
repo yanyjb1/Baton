@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use crate::exec::text::brace;
 use crate::lang::core::parser::split_args;
 use crate::lang::operator::builtin::{call_builtin, value_to_display};
 use crate::score::schema::SourceExpr;
@@ -97,20 +98,14 @@ pub fn resolve_data_value(cp: &Checkpoint, v: &Value, scope: &Scope) -> Value {
                 return v.clone();
             }
             let mut out = String::with_capacity(s.len());
-            let mut rest = s.as_str();
-            while let Some(start) = rest.find("{{") {
-                out.push_str(&rest[..start]);
-                let after = &rest[start + 2..];
-                let Some(end) = after.find("}}") else {
-                    out.push_str(&rest[start..]);
-                    return Value::String(out);
-                };
-                let expr = after[..end].trim();
-                let val = eval_call(cp, expr, scope).unwrap_or_else(|| read_path(cp, expr, scope));
-                out.push_str(&value_to_display(&val));
-                rest = &after[end + 2..];
+            for piece in brace::pieces(s) {
+                out.push_str(piece.text);
+                if let Some(tag) = piece.tag {
+                    let val =
+                        eval_call(cp, tag, scope).unwrap_or_else(|| read_path(cp, tag, scope));
+                    out.push_str(&value_to_display(&val));
+                }
             }
-            out.push_str(rest);
             Value::String(out)
         }
         Value::Array(items) => Value::Array(
@@ -159,7 +154,11 @@ pub fn apply_filter(
         let out: Vec<Value> = cp
             .ordered_roles()
             .into_iter()
-            .filter(|n| cp.roles.get(n).is_some_and(|props| conds_match_resolved(props, conds)))
+            .filter(|n| {
+                cp.roles
+                    .get(n)
+                    .is_some_and(|props| conds_match_resolved(props, conds))
+            })
             .map(|n| json!(n))
             .collect();
         return Value::Array(out);

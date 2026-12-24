@@ -9,16 +9,17 @@ use serde_json::{json, Value};
 use crate::engine::protocol::settle::{emit_call, emit_log, emit_rel_deltas, handle_result};
 use crate::exec::flow::block::BlockTable;
 use crate::exec::flow::step::{eval_cond, exec_mut_step, merged_locals};
+use crate::exec::text::brace;
 use crate::exec::text::parse::format_action_menu;
 use crate::exec::text::template::render_template;
+use crate::lang::operator::builtin::as_num;
+use crate::lang::source::{resolve_data_value, resolve_source, resolve_value};
 use crate::score::check::extract_action_refs;
 use crate::score::schema::{Score, Step};
 use crate::state::checkpoint::{
     init_checkpoint, Checkpoint, Frame, LoopState, PendingRetry, PendingWake,
 };
-use crate::lang::source::{resolve_data_value, resolve_source, resolve_value};
 use crate::state::paths::{read_path, write_path};
-use crate::lang::operator::builtin::as_num;
 
 #[derive(Debug, Deserialize)]
 struct InboundEvent {
@@ -536,29 +537,20 @@ fn render_wake_for(
 
 fn expand_action_menus(score: &Score, body: &str) -> String {
     let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(start) = rest.find("{{") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 2..];
-        if let Some(end) = after.find("}}") {
-            let tag = after[..end].trim();
-            if let Some(name) = tag
-                .strip_prefix("动作.")
-                .or_else(|| tag.strip_prefix("action."))
-                .or_else(|| tag.strip_prefix("cue."))
-            {
-                if let Some(spec) = score.actions.get(name.trim()) {
-                    out.push_str(&format_action_menu(spec));
-                }
-            } else {
-                out.push_str(&rest[start..start + 2 + end + 2]);
+    for piece in brace::pieces(body) {
+        out.push_str(piece.text);
+        let Some(tag) = piece.tag else {
+            break;
+        };
+        if let Some(name) = brace::action_name(tag) {
+            if let Some(spec) = score.actions.get(name.trim()) {
+                out.push_str(&format_action_menu(spec));
             }
-            rest = &after[end + 2..];
         } else {
-            out.push_str(&rest[start..]);
-            return out;
+            out.push_str("{{");
+            out.push_str(piece.raw);
+            out.push_str("}}");
         }
     }
-    out.push_str(rest);
     out
 }

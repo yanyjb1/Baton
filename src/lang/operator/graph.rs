@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::{json, Value};
 
-use crate::lang::operator::builtin::{as_num, Rng};
+use crate::lang::operator::builtin::{as_num, str_list, Rng};
 
 // Generic relation-graph operators: query, measure, transform, and rule-based edge creation.
 pub fn call_graph_op(name: &str, args: &[Value], rng: &mut Rng) -> Option<Value> {
@@ -37,7 +37,7 @@ fn to_graph(v: Option<&Value>) -> BTreeMap<String, Vec<String>> {
         return out;
     };
     for (k, val) in map {
-        out.insert(k.clone(), str_list(Some(val)));
+        out.insert(k.clone(), str_list(val));
     }
     out
 }
@@ -48,16 +48,6 @@ fn graph_to_json(g: BTreeMap<String, Vec<String>>) -> Value {
         map.insert(k, Value::Array(adj.into_iter().map(|s| json!(s)).collect()));
     }
     Value::Object(map)
-}
-
-fn str_list(v: Option<&Value>) -> Vec<String> {
-    v.and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 fn in_neighbors_vec(g: &BTreeMap<String, Vec<String>>, target: &str) -> Vec<String> {
@@ -242,7 +232,7 @@ fn merge_graphs(args: &[Value], mode: MergeMode) -> Value {
 // Randomly rewire each existing directed edge with probability p to an unconnected node from `candidates`.
 fn rewire_graph(args: &[Value], rng: &mut Rng) -> Value {
     let g = to_graph(args.first());
-    let candidates = str_list(args.get(1));
+    let candidates = args.get(1).map(str_list).unwrap_or_default();
     let p = args.get(2).and_then(as_num).unwrap_or(0.0);
     let mut out = BTreeMap::new();
     for (from, mut adj) in g {
@@ -268,8 +258,8 @@ fn rewire_graph(args: &[Value], rng: &mut Rng) -> Value {
 
 // Connect each ordered pair (u != v) from `sources` x `targets` independently with probability p.
 fn connect_by_prob(args: &[Value], rng: &mut Rng) -> Value {
-    let sources = str_list(args.first());
-    let targets = str_list(args.get(1));
+    let sources = args.first().map(str_list).unwrap_or_default();
+    let targets = args.get(1).map(str_list).unwrap_or_default();
     let p = args.get(2).and_then(as_num).unwrap_or(0.0);
     let mut out = BTreeMap::new();
     for u in &sources {
