@@ -16,6 +16,7 @@ pub(super) struct TypeEnv {
     pub(super) objects: BTreeMap<String, Ty>,
     pub(super) relations: BTreeSet<String>,
     pub(super) action_slots: BTreeMap<String, BTreeMap<String, Ty>>,
+    pub(super) func_params: BTreeMap<String, Vec<String>>,
 }
 
 impl TypeEnv {
@@ -68,6 +69,12 @@ impl TypeEnv {
             action_slots.insert(name.clone(), slots);
         }
 
+        let func_params: BTreeMap<String, Vec<String>> = score
+            .funcs
+            .iter()
+            .map(|(k, v)| (k.clone(), v.参数.clone()))
+            .collect();
+
         (
             Self {
                 param_fields,
@@ -76,6 +83,7 @@ impl TypeEnv {
                 objects,
                 relations,
                 action_slots,
+                func_params,
             },
             errors,
         )

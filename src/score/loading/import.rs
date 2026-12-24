@@ -37,6 +37,7 @@ fn apply_imports_inner(
         relations: BTreeMap::new(),
         objects: BTreeMap::new(),
         templates: BTreeMap::new(),
+        funcs: BTreeMap::new(),
         actions: BTreeMap::new(),
         segments: BTreeMap::new(),
         outline: Vec::new(),
@@ -90,6 +91,7 @@ fn merge_score(lower: &mut Score, higher: Score) {
     lower.relations.extend(higher.relations);
     merge_objects_overlay(&mut lower.objects, higher.objects);
     lower.templates.extend(higher.templates);
+    lower.funcs.extend(higher.funcs);
     lower.actions.extend(higher.actions);
     lower.segments.extend(higher.segments);
     if !higher.outline.is_empty() {
@@ -97,10 +99,7 @@ fn merge_score(lower: &mut Score, higher: Score) {
     }
 }
 
-fn merge_objects_overlay(
-    lower: &mut BTreeMap<String, Value>,
-    higher: BTreeMap<String, Value>,
-) {
+fn merge_objects_overlay(lower: &mut BTreeMap<String, Value>, higher: BTreeMap<String, Value>) {
     for (col, val) in higher {
         match (lower.get_mut(&col), val) {
             (Some(Value::Object(dst)), Value::Object(src)) => {

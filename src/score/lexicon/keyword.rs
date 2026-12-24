@@ -48,18 +48,45 @@ pub struct Category {
     pub items: &'static [Keyword],
 }
 
-const fn kw(zh: &'static str, en: &'static str, score: &'static str, desc: &'static str) -> Keyword {
-    Keyword { zh, en, score, desc, rng: false }
+const fn kw(
+    zh: &'static str,
+    en: &'static str,
+    score: &'static str,
+    desc: &'static str,
+) -> Keyword {
+    Keyword {
+        zh,
+        en,
+        score,
+        desc,
+        rng: false,
+    }
 }
 
-const fn rng_kw(zh: &'static str, en: &'static str, score: &'static str, desc: &'static str) -> Keyword {
-    Keyword { zh, en, score, desc, rng: true }
+const fn rng_kw(
+    zh: &'static str,
+    en: &'static str,
+    score: &'static str,
+    desc: &'static str,
+) -> Keyword {
+    Keyword {
+        zh,
+        en,
+        score,
+        desc,
+        rng: true,
+    }
 }
 
 // Top-level sections of a `.score.yml`.
 pub const TOP_KEYS: &[Keyword] = &[
     kw("引入", "import", "excerpt", "引入其它谱面文件"),
-    kw("参数", "params", "params", "外部传入参数默认值（来自 orch matrix）"),
+    kw(
+        "参数",
+        "params",
+        "params",
+        "外部传入参数默认值（来自 orch matrix）",
+    ),
     kw("角色", "role", "voice", "角色静态属性模板"),
     kw("回合", "round", "bar", "回合级变量初值"),
     kw("关系", "relation", "chord", "有向关系图声明"),
@@ -141,9 +168,24 @@ pub const OPERATORS: &[Keyword] = &[
     rng_kw("按比例分配", "allocate", "allocate", "按权重随机分配名额"),
     kw("拼接", "concat|join", "concat|join", "拼接为字符串"),
     kw("缺省", "default", "default", "值为 null 时回退到缺省值"),
-    kw("转整数", "to_int", "to_int", "显式解析为整数，失败返回 null"),
-    kw("转小数", "to_float", "to_float", "显式解析为小数，失败返回 null"),
-    kw("转布尔", "to_bool", "to_bool", "显式解析为布尔，失败返回 null"),
+    kw(
+        "转整数",
+        "to_int",
+        "to_int",
+        "显式解析为整数，失败返回 null",
+    ),
+    kw(
+        "转小数",
+        "to_float",
+        "to_float",
+        "显式解析为小数，失败返回 null",
+    ),
+    kw(
+        "转布尔",
+        "to_bool",
+        "to_bool",
+        "显式解析为布尔，失败返回 null",
+    ),
 ];
 
 // Relationship-graph operators.
@@ -154,14 +196,24 @@ pub const GRAPH_OPS: &[Keyword] = &[
     kw("几步可达", "reachable", "reachable", "k 步内可达的节点"),
     kw("连出数", "out_degree", "out_degree", "出度"),
     kw("连入数", "in_degree", "in_degree", "入度"),
-    kw("最短距离", "distance", "distance", "有向最短距离，-1 表示不可达"),
+    kw(
+        "最短距离",
+        "distance",
+        "distance",
+        "有向最短距离，-1 表示不可达",
+    ),
     kw("变双向", "symmetrize", "symmetrize", "使边双向"),
     kw("反转", "transpose", "transpose", "反转边方向"),
     kw("合并关系", "merge", "merge", "两图并集"),
     kw("共同关系", "intersect", "intersect", "两图交集"),
     kw("减去关系", "subtract", "subtract", "两图差集"),
     rng_kw("随机重连", "rewire", "rewire", "按概率把边改接到候选节点"),
-    rng_kw("按概率连边", "connect_by_prob", "connect_by_prob", "按概率在两集合间连边"),
+    rng_kw(
+        "按概率连边",
+        "connect_by_prob",
+        "connect_by_prob",
+        "按概率在两集合间连边",
+    ),
 ];
 
 // Query functions available inside expressions.
@@ -173,8 +225,18 @@ pub const QUERY_FUNCS: &[Keyword] = &[
 
 // Template block tags (closing forms reuse the same word with a leading `/`).
 pub const TEMPLATE_TAGS: &[Keyword] = &[
-    kw("如果", "if", "if", "模板内条件块起始，闭合写作 /如果 或 /if"),
-    kw("遍历", "each", "each", "模板内循环块起始，闭合写作 /遍历 或 /each"),
+    kw(
+        "如果",
+        "if",
+        "if",
+        "模板内条件块起始，闭合写作 /如果 或 /if",
+    ),
+    kw(
+        "遍历",
+        "each",
+        "each",
+        "模板内循环块起始，闭合写作 /遍历 或 /each",
+    ),
     kw("否则", "else", "else", "模板内否则分支"),
 ];
 
@@ -186,7 +248,12 @@ pub const TEMPLATE_PREFIXES: &[Keyword] = &[
 
 // Read-path namespace roots.
 pub const NAMESPACES: &[Keyword] = &[
-    kw("回合", "round|bar|phase", "round|bar|phase", "回合变量命名空间"),
+    kw(
+        "回合",
+        "round|bar|phase",
+        "round|bar|phase",
+        "回合变量命名空间",
+    ),
     kw("角色", "role|voice|self", "role|voice|self", "当前角色属性"),
     kw("roles", "roles", "roles", "全体角色集合"),
     kw("物", "object|props", "object|props", "物件集合"),
@@ -202,16 +269,46 @@ pub const LITERALS: &[Keyword] = &[
     kw("all", "all", "all", "全部目标（说.对象 默认）"),
 ];
 
-pub const TOP_KEYS_CAT: Category = Category { title: "顶层段落", items: TOP_KEYS };
-pub const STEP_CAT: Category = Category { title: "步骤关键字", items: STEP_KEYS };
-pub const FIELD_CAT: Category = Category { title: "步骤子字段", items: FIELD_KEYS };
-pub const OPERATOR_CAT: Category = Category { title: "内置算子", items: OPERATORS };
-pub const GRAPH_CAT: Category = Category { title: "关系图算子", items: GRAPH_OPS };
-pub const QUERY_CAT: Category = Category { title: "表达式查询函数", items: QUERY_FUNCS };
-pub const TAG_CAT: Category = Category { title: "模板块标签", items: TEMPLATE_TAGS };
-pub const PREFIX_CAT: Category = Category { title: "模板前缀", items: TEMPLATE_PREFIXES };
-pub const NAMESPACE_CAT: Category = Category { title: "路径命名空间", items: NAMESPACES };
-pub const LITERAL_CAT: Category = Category { title: "字面量", items: LITERALS };
+pub const TOP_KEYS_CAT: Category = Category {
+    title: "顶层段落",
+    items: TOP_KEYS,
+};
+pub const STEP_CAT: Category = Category {
+    title: "步骤关键字",
+    items: STEP_KEYS,
+};
+pub const FIELD_CAT: Category = Category {
+    title: "步骤子字段",
+    items: FIELD_KEYS,
+};
+pub const OPERATOR_CAT: Category = Category {
+    title: "内置算子",
+    items: OPERATORS,
+};
+pub const GRAPH_CAT: Category = Category {
+    title: "关系图算子",
+    items: GRAPH_OPS,
+};
+pub const QUERY_CAT: Category = Category {
+    title: "表达式查询函数",
+    items: QUERY_FUNCS,
+};
+pub const TAG_CAT: Category = Category {
+    title: "模板块标签",
+    items: TEMPLATE_TAGS,
+};
+pub const PREFIX_CAT: Category = Category {
+    title: "模板前缀",
+    items: TEMPLATE_PREFIXES,
+};
+pub const NAMESPACE_CAT: Category = Category {
+    title: "路径命名空间",
+    items: NAMESPACES,
+};
+pub const LITERAL_CAT: Category = Category {
+    title: "字面量",
+    items: LITERALS,
+};
 
 pub const CATEGORIES: &[Category] = &[
     TOP_KEYS_CAT,
@@ -231,7 +328,13 @@ pub fn inner_keys() -> Vec<Keyword> {
     STEP_KEYS
         .iter()
         .chain(FIELD_KEYS.iter())
-        .map(|k| Keyword { zh: k.zh, en: k.en, score: k.score, desc: k.desc, rng: k.rng })
+        .map(|k| Keyword {
+            zh: k.zh,
+            en: k.en,
+            score: k.score,
+            desc: k.desc,
+            rng: k.rng,
+        })
         .collect()
 }
 
@@ -241,4 +344,3 @@ pub fn is_rng_op(name: &str) -> bool {
         .chain(GRAPH_OPS.iter())
         .any(|k| k.rng && k.matches(name))
 }
-

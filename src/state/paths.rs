@@ -181,7 +181,6 @@ fn descend_ref(mut cur: &Value, segs: &[String]) -> Value {
     cur.clone()
 }
 
-
 // Write a value back through the same namespaces a read could address.
 pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Scope) {
     let segs = parse_segments(cp, path, scope);

@@ -36,6 +36,23 @@ pub fn check_score(score: &Score) -> Vec<String> {
         check_template_inline_rng(tpl_name, &tpl.正文, &mut errors);
     }
 
+    for (func_name, func) in &score.funcs {
+        let mut seen = BTreeSet::new();
+        for p in &func.参数 {
+            if p.trim().is_empty() {
+                errors.push(format!("函数 `{func_name}` 的参数名不能为空"));
+            } else if !seen.insert(p.as_str()) {
+                errors.push(format!("函数 `{func_name}` 的参数 `{p}` 重复"));
+            }
+        }
+        check_steps(&format!("函数.{func_name}"), &func.步骤, score, &mut errors);
+        check_func_no_suspend(&format!("函数.{func_name}"), &func.步骤, &mut errors);
+        if let Some(ret) = &func.返回 {
+            check_expr_str(&format!("函数.{func_name}.返回"), ret, &mut errors);
+        }
+    }
+    check_func_cycles(score, &mut errors);
+
     for (act_name, act) in &score.actions {
         if act.格式.trim().is_empty() {
             errors.push(format!("动作 `{act_name}` 的 `格式` 不能为空"));
@@ -104,9 +121,22 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
             Step::遍历(s) => {
                 check_steps(&format!("{loc}.步骤"), &s.步骤, score, errors);
             }
-            Step::调用(seg) => {
-                if !score.segments.contains_key(seg) {
-                    errors.push(format!("{loc}: 调用了不存在的流程 `{seg}`"));
+            Step::调用(target) => {
+                if let Some((fname, arg_count)) = parse_func_call_step(target) {
+                    match score.funcs.get(&fname) {
+                        None => {
+                            errors.push(format!("{loc}: 调用了不存在的函数 `{fname}`"));
+                        }
+                        Some(spec) if spec.参数.len() != arg_count => {
+                            errors.push(format!(
+                                "{loc}: 函数 `{fname}` 期望 {} 个参数，实际传了 {arg_count} 个",
+                                spec.参数.len()
+                            ));
+                        }
+                        Some(_) => {}
+                    }
+                } else if !score.segments.contains_key(target) {
+                    errors.push(format!("{loc}: 调用了不存在的流程 `{target}`"));
                 }
             }
             Step::唤醒(w) => {
@@ -228,6 +258,119 @@ fn check_template_inline_rng(tpl_name: &str, body: &str, errors: &mut Vec<String
             }
         }
     }
+}
+
+fn parse_func_call_step(target: &str) -> Option<(String, usize)> {
+    let t = target.trim();
+    if !t.contains('(') || !t.ends_with(')') {
+        return None;
+    }
+    match parse_expr(t) {
+        Ok(crate::lang::core::parser::Expr::Call { name, args }) => Some((name, args.len())),
+        _ => None,
+    }
+}
+
+fn check_func_no_suspend(ctx: &str, steps: &[Step], errors: &mut Vec<String>) {
+    for (i, step) in steps.iter().enumerate() {
+        let loc = format!("{ctx}[{i}]");
+        match step {
+            Step::唤醒(_)
+            | Step::说(_)
+            | Step::探针(_)
+            | Step::推进回合(_)
+            | Step::重问(_)
+            | Step::结束(_) => {
+                errors.push(format!("{loc}: 函数内禁止使用挂起或结束步骤"));
+            }
+            Step::如果(s) => {
+                check_func_no_suspend(&format!("{loc}.那么"), &s.那么, errors);
+                check_func_no_suspend(&format!("{loc}.否则"), &s.否则, errors);
+            }
+            Step::重复(s) => check_func_no_suspend(&format!("{loc}.步骤"), &s.步骤, errors),
+            Step::遍历(s) => check_func_no_suspend(&format!("{loc}.步骤"), &s.步骤, errors),
+            Step::调用(target) if parse_func_call_step(target).is_none() => {
+                errors.push(format!(
+                    "{loc}: 函数内不能调用流程 `{target}`，只能调用其他函数"
+                ));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn check_func_cycles(score: &Score, errors: &mut Vec<String>) {
+    for name in score.funcs.keys() {
+        let mut stack = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+        if dfs_func_cycle(name, score, &mut stack, &mut visited) {
+            errors.push(format!("函数 `{name}` 存在递归调用，禁止递归"));
+        }
+    }
+}
+
+fn dfs_func_cycle(
+    name: &str,
+    score: &Score,
+    stack: &mut BTreeSet<String>,
+    visited: &mut BTreeSet<String>,
+) -> bool {
+    if stack.contains(name) {
+        return true;
+    }
+    if visited.contains(name) {
+        return false;
+    }
+    visited.insert(name.to_string());
+    stack.insert(name.to_string());
+    if let Some(func) = score.funcs.get(name) {
+        let mut callees = collect_func_calls(&func.步骤);
+        if let Some(ret) = &func.返回 {
+            if let Ok(ast) = parse_expr(ret) {
+                collect_expr_calls(&ast, &mut callees);
+            }
+        }
+        for callee in callees {
+            if score.funcs.contains_key(&callee) && dfs_func_cycle(&callee, score, stack, visited) {
+                return true;
+            }
+        }
+    }
+    stack.remove(name);
+    false
+}
+
+fn collect_func_calls(steps: &[Step]) -> Vec<String> {
+    let mut out = Vec::new();
+    for step in steps {
+        match step {
+            Step::调用(target) => {
+                if let Some((fname, _)) = parse_func_call_step(target) {
+                    out.push(fname);
+                }
+            }
+            Step::设(s) => {
+                if let Some(expr) = &s.算 {
+                    if let Ok(ast) = parse_expr(expr) {
+                        collect_expr_calls(&ast, &mut out);
+                    }
+                }
+            }
+            Step::如果(s) => {
+                if let Cond::Expr(expr) = &s.条件 {
+                    if let Ok(ast) = parse_expr(expr) {
+                        collect_expr_calls(&ast, &mut out);
+                    }
+                }
+                out.extend(collect_func_calls(&s.那么));
+                out.extend(collect_func_calls(&s.否则));
+            }
+            Step::重复(s) => out.extend(collect_func_calls(&s.步骤)),
+            Step::遍历(s) => out.extend(collect_func_calls(&s.步骤)),
+            _ => {}
+        }
+    }
+    out
 }
 
 fn check_segment_cycles(score: &Score, errors: &mut Vec<String>) {

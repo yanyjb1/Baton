@@ -30,6 +30,13 @@ pub fn typecheck_score(score: &Score) -> TypeReport {
         for steps in score.segments.values() {
             collect_env_steps(steps, &mut env, &mut BTreeMap::new(), &mut dummy);
         }
+        for func in score.funcs.values() {
+            let mut locals = BTreeMap::new();
+            for p in &func.参数 {
+                locals.insert(p.clone(), Ty::Unknown);
+            }
+            collect_env_steps(&func.步骤, &mut env, &mut locals, &mut dummy);
+        }
         for (act_name, act) in &score.actions {
             let mut locals = env.action_slots.get(act_name).cloned().unwrap_or_default();
             locals.insert("role".to_string(), Ty::Str);
@@ -53,6 +60,30 @@ pub fn typecheck_score(score: &Score) -> TypeReport {
             &mut BTreeMap::new(),
             &mut errors,
         );
+    }
+    for (func_name, func) in &score.funcs {
+        let mut locals = BTreeMap::new();
+        for p in &func.参数 {
+            locals.insert(p.clone(), Ty::Unknown);
+        }
+        check_steps_types(
+            &format!("函数.{func_name}"),
+            &func.步骤,
+            &env,
+            &mut locals,
+            &mut errors,
+        );
+        if let Some(ret) = &func.返回 {
+            if let Ok(ast) = crate::lang::core::parser::parse_expr(ret) {
+                let _ = infer::infer_expr(
+                    &ast,
+                    &env,
+                    &locals,
+                    &format!("函数.{func_name}.返回"),
+                    &mut errors,
+                );
+            }
+        }
     }
     for (act_name, act) in &score.actions {
         let mut locals = env.action_slots.get(act_name).cloned().unwrap_or_default();

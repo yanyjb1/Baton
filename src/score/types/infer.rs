@@ -411,6 +411,10 @@ fn check_builtin_call(
             Ty::Graph
         }
         other => {
+            if let Some(params) = env.func_params.get(other) {
+                arity_err(params.len(), Some(params.len()), errors);
+                return Ty::Unknown;
+            }
             if report {
                 let mut candidates = Vec::new();
                 for k in keyword::OPERATORS

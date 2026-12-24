@@ -5,11 +5,12 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 
 use crate::cli::args::CliArgs;
-use crate::score::lexicon::convert::convert_keywords;
 use crate::score::format::format_score_yaml;
+use crate::score::lexicon::convert::convert_keywords;
 
 pub fn run(args: &CliArgs) -> Result<ExitCode> {
-    let text = fs::read_to_string(&args.path).with_context(|| format!("reading `{}`", args.path))?;
+    let text =
+        fs::read_to_string(&args.path).with_context(|| format!("reading `{}`", args.path))?;
     let converted = match args.fmt_to {
         Some(style) => convert_keywords(&text, style),
         None => text.clone(),

@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::engine::protocol::settle::{emit_call, emit_log, emit_rel_deltas, handle_result};
 use crate::exec::flow::block::BlockTable;
-use crate::exec::flow::step::{eval_cond, exec_mut_step, merged_locals};
+use crate::exec::flow::step::{eval_cond, exec_func_call_step, exec_mut_step, merged_locals};
 use crate::exec::text::brace;
 use crate::exec::text::parse::format_action_menu;
 use crate::exec::text::template::render_template;
@@ -216,7 +216,7 @@ fn advance_inner(
         match &steps[step_idx] {
             step @ (Step::设(_) | Step::加入(_) | Step::移除(_) | Step::新建(_)) => {
                 let mut rel_log = Vec::new();
-                exec_mut_step(cp, step, &mut scope, &mut rel_log)
+                exec_mut_step(score, cp, step, &mut scope, &mut rel_log)
                     .map_err(|e| anyhow::anyhow!("{block_id}[{step_idx}]: {e}"))?;
                 cp.pc_stack[top_idx].locals = scope;
                 cp.pc_stack[top_idx].step_idx += 1;
@@ -282,9 +282,32 @@ fn advance_inner(
                     });
                 }
             }
-            Step::调用(seg) => {
+            Step::调用(target) => {
+                let mut rel_log = Vec::new();
+                let called_func = exec_func_call_step(score, cp, target, &scope, &mut rel_log)
+                    .map_err(|e| anyhow::anyhow!("{block_id}[{step_idx}]: {e}"))?;
                 cp.pc_stack[top_idx].step_idx += 1;
-                push_frame(cp, &format!("seg:{seg}"), scope);
+                if called_func {
+                    if suspend_on_log {
+                        if !rel_log.is_empty() {
+                            for d in rel_log {
+                                cp.pending_logs.push_back(json!({
+                                    "type": "relation",
+                                    "round": cp.round,
+                                    "relation": d.relation,
+                                    "op": d.op,
+                                    "from": d.from,
+                                    "to": d.to,
+                                }));
+                            }
+                            return Ok(());
+                        }
+                    } else {
+                        emit_rel_deltas(out, cp.round, rel_log)?;
+                    }
+                } else {
+                    push_frame(cp, &format!("seg:{target}"), scope);
+                }
             }
             Step::记录(data) => {
                 let rendered = resolve_data_value(cp, data, &scope);

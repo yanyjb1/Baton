@@ -114,11 +114,12 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
                 i += 2;
             }
             "--to" => {
-                let val = argv.get(i + 1).context("`--to` requires `zh`, `en`, or `score`")?;
-                args.fmt_to = Some(
-                    Style::parse(val)
-                        .with_context(|| format!("invalid `--to` value `{val}` (expected zh|en|score)"))?,
-                );
+                let val = argv
+                    .get(i + 1)
+                    .context("`--to` requires `zh`, `en`, or `score`")?;
+                args.fmt_to = Some(Style::parse(val).with_context(|| {
+                    format!("invalid `--to` value `{val}` (expected zh|en|score)")
+                })?);
                 i += 2;
             }
             "--zh" => {

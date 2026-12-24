@@ -21,19 +21,6 @@ pub fn eval_expr_str_checked(cp: &Checkpoint, input: &str, scope: &Scope) -> Res
     eval_expr_checked(cp, &expr, scope, &mut rng)
 }
 
-// Evaluate an assignment expression string, advancing `cp.rng` and surfacing runtime errors.
-pub fn eval_expr_str_mut_checked(
-    cp: &mut Checkpoint,
-    input: &str,
-    scope: &Scope,
-) -> Result<Value, String> {
-    let expr = parse_expr(input)?;
-    let mut rng = cp.rng.clone();
-    let val = eval_expr_checked(cp, &expr, scope, &mut rng)?;
-    cp.rng = rng;
-    Ok(val)
-}
-
 pub fn eval_expr_checked(
     cp: &Checkpoint,
     expr: &Expr,
@@ -214,7 +201,7 @@ fn eval_call_expr(
     Ok(call_builtin(name, &vals, rng))
 }
 
-fn eval_filter_args(
+pub(crate) fn eval_filter_args(
     cp: &Checkpoint,
     args: &[CallArg],
     scope: &Scope,
@@ -246,7 +233,7 @@ fn eval_filter_args(
     ))
 }
 
-fn compare_bin(op: BinOp, lv: &Value, rv: &Value) -> Result<bool, String> {
+pub(crate) fn compare_bin(op: BinOp, lv: &Value, rv: &Value) -> Result<bool, String> {
     let eq = lv == rv || as_num(lv).zip(as_num(rv)).is_some_and(|(a, b)| a == b);
     match op {
         BinOp::Eq => Ok(eq),

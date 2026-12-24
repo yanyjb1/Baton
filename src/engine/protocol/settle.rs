@@ -117,8 +117,15 @@ fn settle_action(
         scope.insert(k.clone(), v.clone());
     }
     let mut rel_log = Vec::new();
-    exec_inline_block(score, blocks, cp, &format!("act:{act_name}"), &mut scope, &mut rel_log)
-        .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
+    exec_inline_block(
+        score,
+        blocks,
+        cp,
+        &format!("act:{act_name}"),
+        &mut scope,
+        &mut rel_log,
+    )
+    .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
     emit_rel_deltas(out, cp.round, rel_log)
 }
 

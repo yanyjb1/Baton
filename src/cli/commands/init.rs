@@ -24,8 +24,7 @@ pub fn run(args: &CliArgs) -> Result<ExitCode> {
     }
 
     let rendered = generate_score_scaffold(src, &doc);
-    fs::write(&out_path, rendered)
-        .with_context(|| format!("writing `{}`", out_path.display()))?;
+    fs::write(&out_path, rendered).with_context(|| format!("writing `{}`", out_path.display()))?;
     println!("initialized: {}", out_path.display());
     Ok(ExitCode::SUCCESS)
 }
@@ -45,7 +44,10 @@ fn derive_score_path(src: &Path) -> PathBuf {
 }
 
 fn generate_score_scaffold(src: &Path, doc: &Value) -> String {
-    let src_name = src.file_name().and_then(|s| s.to_str()).unwrap_or("orch.yml");
+    let src_name = src
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("orch.yml");
     let mut out = String::new();
     out.push_str(&format!("# 由 `baton init {src_name}` 生成的初始总谱\n"));
     out.push_str("# 按实验规则修改模板、动作和大纲，然后用 `baton check --types` 检查\n\n");

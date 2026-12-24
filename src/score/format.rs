@@ -147,8 +147,9 @@ fn classify_key(key: &str) -> (usize, usize) {
         "关系" | "relation" | "chord" => (0, 4),
         "物" | "object" | "props" => (0, 5),
         "模板" | "template" | "sheet" => (1, 0),
-        "动作" | "action" | "cue" => (1, 1),
-        "流程" | "flow" | "phrase" => (1, 2),
+        "函数" | "func" | "funcs" | "function" | "functions" => (1, 1),
+        "动作" | "action" | "cue" => (1, 2),
+        "流程" | "flow" | "phrase" => (1, 3),
         "大纲" | "outline" | "movement" => (2, 0),
         _ => (3, 0),
     }

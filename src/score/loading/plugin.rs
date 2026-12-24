@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::score::schema::{ActionSpec, Score, Step, TemplateSpec};
+use crate::score::schema::{ActionSpec, FuncSpec, Score, Step, TemplateSpec};
 
 // Top-level plugin file shape: `插件` / `plugin` / `interlude`: { <name>: { ... } }.
 #[derive(Debug, Deserialize)]
@@ -27,6 +27,8 @@ struct PluginPatch {
     objects: BTreeMap<String, Value>,
     #[serde(default, rename = "模板", alias = "template", alias = "sheet")]
     templates: BTreeMap<String, TemplatePatch>,
+    #[serde(default, rename = "函数", alias = "function")]
+    funcs: BTreeMap<String, FuncSpec>,
     #[serde(default, rename = "动作", alias = "action", alias = "cue")]
     actions: BTreeMap<String, ActionPatch>,
     #[serde(default, rename = "流程", alias = "flow", alias = "phrase")]
@@ -119,6 +121,13 @@ pub fn merge_plugin_yaml(score: &mut Score, text: &str, expected_name: &str) -> 
                 },
             );
         }
+    }
+
+    for (func_name, func_spec) in &patch.funcs {
+        if score.funcs.contains_key(func_name) {
+            bail!("插件 `{expected_name}` 的 `函数.{func_name}` 与现有声明重名");
+        }
+        score.funcs.insert(func_name.clone(), func_spec.clone());
     }
 
     for (act_name, act_patch) in &patch.actions {

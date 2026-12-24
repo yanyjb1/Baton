@@ -163,6 +163,14 @@ pub(super) fn check_steps_types(
                     locals.insert(bind.clone(), Ty::Str);
                 }
             }
+            Step::调用(target) => {
+                let t = target.trim();
+                if t.contains('(') && t.ends_with(')') {
+                    if let Ok(ast) = crate::lang::core::parser::parse_expr(t) {
+                        let _ = infer_expr(&ast, env, locals, &loc, errors);
+                    }
+                }
+            }
             _ => {}
         }
     }

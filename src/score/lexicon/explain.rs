@@ -69,10 +69,7 @@ fn row_all(k: &Keyword) -> String {
 
 // Render a spelling cell; a `|`-joined alias string is split into backticked parts.
 fn cell(raw: &str) -> String {
-    let parts: Vec<String> = raw
-        .split('|')
-        .map(|p| format!("`{}`", p.trim()))
-        .collect();
+    let parts: Vec<String> = raw.split('|').map(|p| format!("`{}`", p.trim())).collect();
     parts.join(" / ")
 }
 

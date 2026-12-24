@@ -29,6 +29,16 @@ pub struct Score {
     #[serde(default, rename = "模板", alias = "template", alias = "sheet")]
     pub templates: BTreeMap<String, TemplateSpec>,
 
+    #[serde(
+        default,
+        rename = "函数",
+        alias = "func",
+        alias = "funcs",
+        alias = "function",
+        alias = "functions"
+    )]
+    pub funcs: BTreeMap<String, FuncSpec>,
+
     #[serde(default, rename = "动作", alias = "action", alias = "cue")]
     pub actions: BTreeMap<String, ActionSpec>,
 
@@ -47,6 +57,18 @@ pub struct TemplateSpec {
     pub 参数: Vec<String>,
     #[serde(alias = "body")]
     pub 正文: String,
+}
+
+// A reusable callable function with local parameters, non-suspending steps, and an optional return expression.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FuncSpec {
+    #[serde(default, alias = "params")]
+    pub 参数: Vec<String>,
+    #[serde(default, alias = "steps")]
+    pub 步骤: Vec<Step>,
+    #[serde(default, alias = "return")]
+    pub 返回: Option<String>,
 }
 
 // One action contract combining a reply-line pattern (menu + parse) with its settlement steps.
@@ -105,9 +127,12 @@ impl<'de> Deserialize<'de> for Step {
         match k.as_str() {
             "设" | "set" => {
                 if let Some(s) = v.as_str() {
-                    let (lhs, rhs) = crate::lang::core::parser::split_assign(s).ok_or_else(|| {
-                        serde::de::Error::custom(format!("`设` 算式格式应为 `目标 = 表达式`: `{s}`"))
-                    })?;
+                    let (lhs, rhs) =
+                        crate::lang::core::parser::split_assign(s).ok_or_else(|| {
+                            serde::de::Error::custom(format!(
+                                "`设` 算式格式应为 `目标 = 表达式`: `{s}`"
+                            ))
+                        })?;
                     Ok(Step::设(SetStep {
                         目标: lhs.to_string(),
                         值: None,
@@ -163,9 +188,9 @@ impl<'de> Deserialize<'de> for Step {
             "唤醒" | "wake" | "downbeat" => Ok(Step::唤醒(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
-            "说" | "say" | "recite" => Ok(Step::说(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
+            "说" | "say" | "recite" => {
+                Ok(Step::说(serde_json::from_value(v.clone()).map_err(err)?))
+            }
             "探针" | "probe" | "listen" => Ok(Step::探针(
                 serde_json::from_value(v.clone()).map_err(err)?,
             )),
