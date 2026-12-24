@@ -8,6 +8,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
 use crate::cli::args::CliArgs;
+use crate::score::tools::csv;
 
 pub fn run(args: &CliArgs) -> Result<ExitCode> {
     let src = Path::new(&args.path);
@@ -69,13 +70,30 @@ fn generate_score_scaffold(src: &Path, doc: &Value) -> String {
         }
     }
 
-    // Extract common `roles.*.vars` fields with their first non-null sample values.
+    // Extract role group names, `roles.*.vars`, and `roles.*.from` CSV headers from orch.yml.
+    let base_dir = src.parent().unwrap_or_else(|| Path::new("."));
+    let mut role_group_names: Vec<String> = Vec::new();
     let mut role_vars: BTreeMap<String, Value> = BTreeMap::new();
     if let Some(roles) = doc.get("roles").and_then(Value::as_object) {
-        for role_def in roles.values() {
+        for (group_name, role_def) in roles {
+            role_group_names.push(group_name.clone());
             if let Some(vars) = role_def.get("vars").and_then(Value::as_object) {
                 for (vk, vv) in vars {
                     role_vars.entry(vk.clone()).or_insert_with(|| vv.clone());
+                }
+            }
+            if let Some(csv_rel) = role_def.get("from").and_then(Value::as_str) {
+                if let Ok(records) = csv::read_csv(&base_dir.join(csv_rel)) {
+                    if let Some(header) = records.into_iter().next() {
+                        for col in header {
+                            let col = col.trim().to_string();
+                            if !col.is_empty() {
+                                role_vars
+                                    .entry(col)
+                                    .or_insert_with(|| Value::String(String::new()));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -91,10 +109,18 @@ fn generate_score_scaffold(src: &Path, doc: &Value) -> String {
     }
 
     out.push_str("\n角色:\n");
+    if !role_group_names.is_empty() {
+        out.push_str(&format!(
+            "  # 上游角色分组（运行时自动写入 group 字段）：{}\n",
+            role_group_names.join("、")
+        ));
+    }
     out.push_str("  name: \"\"\n");
+    out.push_str("  group: \"\"\n");
+    out.push_str("  label: \"\"\n");
     out.push_str("  最新: \"\"\n");
     for (k, v) in &role_vars {
-        if k == "name" || k == "最新" {
+        if k == "name" || k == "group" || k == "label" || k == "最新" {
             continue;
         }
         out.push_str(&format!("  {k}: {}\n", format_scalar(v)));

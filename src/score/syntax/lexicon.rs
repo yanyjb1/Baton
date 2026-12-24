@@ -499,6 +499,33 @@ pub const LITERAL_CAT: Category = Category {
     items: LITERALS,
 };
 
+pub const ROLE_FIELDS: &[Keyword] = &[
+    kw(
+        "名|name",
+        "name",
+        "part",
+        "角色 key（来自上游 roles，如 `员工_0`、`老板`）",
+    ),
+    kw(
+        "组|group",
+        "group",
+        "section",
+        "上游角色分组名（来自 roles[].group，如 `员工`、`老板`）",
+    ),
+    kw(
+        "显示|label",
+        "label",
+        "mark",
+        "角色展示名（来自 roles[].label，缺省回退为 name）",
+    ),
+    kw("最新", "latest", "echo", "该角色最近一次回复文本"),
+];
+
+pub const ROLE_FIELD_CAT: Category = Category {
+    title: "内置角色字段",
+    items: ROLE_FIELDS,
+};
+
 pub const CATEGORIES: &[Category] = &[
     TOP_KEYS_CAT,
     STEP_CAT,
@@ -509,6 +536,7 @@ pub const CATEGORIES: &[Category] = &[
     TAG_CAT,
     PREFIX_CAT,
     NAMESPACE_CAT,
+    ROLE_FIELD_CAT,
     LITERAL_CAT,
 ];
 
@@ -536,6 +564,16 @@ pub fn is_rng_op(name: &str) -> bool {
 }
 
 // Resolve a spelled operator name (any style alias) to its stable `OpId`.
+pub fn resolve_role_field(key: &str) -> Option<&'static str> {
+    match key {
+        "名" | "name" | "part" => Some("name"),
+        "组" | "group" | "section" => Some("group"),
+        "显示" | "label" | "mark" => Some("label"),
+        "最新" | "latest" | "echo" => Some("最新"),
+        _ => None,
+    }
+}
+
 pub fn resolve_op(name: &str) -> Option<OpId> {
     OPERATORS
         .iter()

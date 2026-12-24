@@ -35,6 +35,10 @@ fn render(style: Option<Style>) -> String {
     out.push_str("- 比较：`== != < <= > >=`\n");
     out.push_str("- 逻辑与成员：`and or not in`（`not in`）\n");
     out.push_str("- 结构：列表 `[a, b]`、括号分组、函数调用 `名(参数, k = v)`\n\n");
+    out.push_str("## 上游透传说明\n\n");
+    out.push_str("运行期 `start` 事件（`orch` 或 `baton rehearsal --orch`）会自动填充上面表里的内置角色字段，同时：\n\n");
+    out.push_str("- `roles[].vars`（含 `from` CSV 列）会自动叠到角色属性上；谱面 `角色:` 里已声明为数字/布尔的同名字段会按对应类型解析\n");
+    out.push_str("- `params` 会自动带上上游的 `seed` 与 `max_rounds`\n\n");
     out
 }
 

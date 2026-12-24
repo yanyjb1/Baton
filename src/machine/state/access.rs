@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::machine::ops::value::str_list;
 use crate::machine::state::checkpoint::Checkpoint;
+use crate::score::syntax::lexicon::resolve_role_field;
 
 // Scope holds merged local-frame bindings (`role`, loop vars, action slots).
 pub type Scope = BTreeMap<String, Value>;
@@ -37,7 +38,7 @@ pub fn read_segs(cp: &Checkpoint, segs: &[String], scope: &Scope) -> Value {
             }
             let name = scope.get("role").and_then(Value::as_str);
             match name.and_then(|n| cp.roles.get(n)) {
-                Some(v) => descend_ref(v, rest),
+                Some(v) => descend_role_ref(v, rest),
                 None => Value::Null,
             }
         }
@@ -46,7 +47,7 @@ pub fn read_segs(cp: &Checkpoint, segs: &[String], scope: &Scope) -> Value {
                 return Value::Array(cp.ordered_roles().into_iter().map(|k| json!(k)).collect());
             }
             match cp.roles.get(&rest[0]) {
-                Some(v) => descend_ref(v, &rest[1..]),
+                Some(v) => descend_role_ref(v, &rest[1..]),
                 None => Value::Null,
             }
         }
@@ -90,11 +91,27 @@ pub fn read_segs(cp: &Checkpoint, segs: &[String], scope: &Scope) -> Value {
         other => match scope.get(other) {
             Some(lv) if !rest.is_empty() && lv.is_string() => {
                 let rname = lv.as_str().unwrap();
-                descend_ref(&deref_local(cp, rname), rest)
+                if cp.roles.contains_key(rname) {
+                    descend_role_ref(&cp.roles[rname], rest)
+                } else {
+                    descend_ref(&deref_local(cp, rname), rest)
+                }
             }
             Some(lv) => descend_ref(lv, rest),
             None => Value::Null,
         },
+    }
+}
+
+// Like `descend_ref`, but accepts zh/en/score aliases on the top-level built-in role field.
+fn descend_role_ref(cur: &Value, segs: &[String]) -> Value {
+    let Some((first, tail)) = segs.split_first() else {
+        return cur.clone();
+    };
+    let key = resolve_role_field(first).unwrap_or(first.as_str());
+    match cur.as_object().and_then(|m| m.get(key)) {
+        Some(v) => descend_ref(v, tail),
+        None => Value::Null,
     }
 }
 
@@ -125,14 +142,14 @@ pub fn write_segs(cp: &mut Checkpoint, segs: &[String], value: Value, scope: &mu
         "角色" | "role" | "voice" | "self" => {
             if let Some(rname) = scope.get("role").and_then(Value::as_str).map(String::from) {
                 if let Some(root) = cp.roles.get_mut(&rname) {
-                    set_nested(root, &segs[1..], value);
+                    set_nested(root, &role_field_segs(&segs[1..]), value);
                 }
             }
         }
         "roles" => {
             if let Some(name) = segs.get(1) {
                 if let Some(root) = cp.roles.get_mut(name) {
-                    set_nested(root, &segs[2..], value);
+                    set_nested(root, &role_field_segs(&segs[2..]), value);
                 }
             }
         }
@@ -182,6 +199,21 @@ fn write_into_map(map: &mut BTreeMap<String, Value>, segs: &[String], value: Val
             }
         }
     }
+}
+
+// Canonicalize the first role-field segment (名/组/显示 → name/group/label), leaving the rest intact.
+fn role_field_segs(segs: &[String]) -> Vec<String> {
+    let Some((first, tail)) = segs.split_first() else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(segs.len());
+    out.push(
+        resolve_role_field(first)
+            .unwrap_or(first.as_str())
+            .to_string(),
+    );
+    out.extend(tail.iter().cloned());
+    out
 }
 
 fn set_nested(root: &mut Value, segs: &[String], value: Value) {

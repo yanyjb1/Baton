@@ -105,7 +105,9 @@ fn leading_key(code: &str) -> Option<(usize, &str, &str)> {
         .map(|(i, c)| i + c.len_utf8())
         .last()?;
     let after = &rest[key_len..];
-    after.starts_with(':').then_some((pos, &rest[..key_len], after))
+    after
+        .starts_with(':')
+        .then_some((pos, &rest[..key_len], after))
 }
 
 fn read_ident<'a>(
@@ -141,9 +143,9 @@ fn is_static_top_section(code: &str) -> bool {
     let Some((_, key, _)) = leading_key(code) else {
         return false;
     };
-    keyword::TOP_KEYS.iter().any(|k| {
-        k.matches(key) && matches!(k.zh, "参数" | "角色" | "回合" | "关系" | "物")
-    })
+    keyword::TOP_KEYS
+        .iter()
+        .any(|k| k.matches(key) && matches!(k.zh, "参数" | "角色" | "回合" | "关系" | "物"))
 }
 
 fn is_data_key(key: &str) -> bool {

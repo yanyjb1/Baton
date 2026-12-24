@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::machine::ops::rng::Rng;
+use crate::machine::state::types::RoleInfo;
 use crate::score::schema::Score;
 
 // Full serializable runtime state handed to `orch` only at suspension points.
@@ -83,7 +84,7 @@ pub struct PendingRetry {
 pub fn init_checkpoint(
     score: &Score,
     round: usize,
-    role_names: &[String],
+    role_list: &[RoleInfo],
     params_in: BTreeMap<String, Value>,
 ) -> Checkpoint {
     // Score-declared `参数` are defaults; caller-supplied params (CLI / orch matrix) override them.
@@ -93,11 +94,40 @@ pub fn init_checkpoint(
         .get("seed")
         .and_then(Value::as_u64)
         .unwrap_or(0xBA70_1234);
+    let role_order: Vec<String> = role_list.iter().map(|r| r.name.clone()).collect();
     let mut roles = BTreeMap::new();
-    for name in role_names {
+    for info in role_list {
         let mut props = score.role.clone();
-        props.insert("name".into(), json!(name));
-        roles.insert(name.clone(), Value::Object(props.into_iter().collect()));
+        props.insert("name".into(), json!(info.name));
+        if !info.group.is_empty() {
+            props.insert("group".into(), json!(info.group));
+        }
+        props.insert(
+            "label".into(),
+            json!(info.label.as_deref().unwrap_or(&info.name)),
+        );
+        for (k, raw) in &info.vars {
+            let val = match score.role.get(k) {
+                Some(Value::Number(n)) if n.is_i64() => raw
+                    .parse::<i64>()
+                    .map(Value::from)
+                    .unwrap_or_else(|_| json!(raw)),
+                Some(Value::Number(_)) => raw
+                    .parse::<f64>()
+                    .map(Value::from)
+                    .unwrap_or_else(|_| json!(raw)),
+                Some(Value::Bool(_)) => raw
+                    .parse::<bool>()
+                    .map(Value::from)
+                    .unwrap_or_else(|_| json!(raw)),
+                _ => json!(raw),
+            };
+            props.insert(k.clone(), val);
+        }
+        roles.insert(
+            info.name.clone(),
+            Value::Object(props.into_iter().collect()),
+        );
     }
     let mut relations = BTreeMap::new();
     for rel in score.relations.keys() {
@@ -112,7 +142,7 @@ pub fn init_checkpoint(
             loop_state: None,
             locals: BTreeMap::new(),
         }],
-        role_order: role_names.to_vec(),
+        role_order,
         roles,
         round_vars: score.round.clone(),
         relations,

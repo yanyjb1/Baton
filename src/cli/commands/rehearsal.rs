@@ -24,6 +24,7 @@ pub fn run(args: &CliArgs) -> Result<ExitCode> {
         max_steps: args.max_steps,
         params: args.params.clone(),
         script_path: args.script_path.clone(),
+        orch_path: args.orch_path.clone(),
         verbose: args.verbose,
     };
     run_rehearsal(&score, &opts)?;

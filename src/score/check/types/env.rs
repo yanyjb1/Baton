@@ -2,6 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::score::schema::Score;
+use crate::score::syntax::lexicon::ROLE_FIELDS;
 use crate::score::syntax::slot::{parse_format_slots, SlotKind};
 
 use super::path::static_segs;
@@ -28,8 +29,15 @@ impl TypeEnv {
         }
 
         let mut role_fields = BTreeMap::new();
-        role_fields.insert("name".to_string(), Ty::Str);
-        role_fields.insert("最新".to_string(), Ty::Str);
+        for k in ROLE_FIELDS {
+            for spelling in
+                k.zh.split('|')
+                    .chain(k.en.split('|'))
+                    .chain(k.score.split('|'))
+            {
+                role_fields.insert(spelling.to_string(), Ty::Str);
+            }
+        }
         for (k, v) in &score.role {
             role_fields.insert(k.clone(), infer_json(v));
         }

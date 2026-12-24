@@ -12,6 +12,7 @@ use crate::machine::advance::{advance, drain};
 use crate::machine::emit::{Call, CallVerb, LogData};
 use crate::machine::exec::block::BlockTable;
 use crate::machine::state::checkpoint::Checkpoint;
+use crate::machine::state::types::RoleInfo;
 use crate::score::schema::Score;
 
 // One decoded inbound line: an event kind plus its optional fields. Held only at this boundary.
@@ -21,7 +22,7 @@ pub struct InboundEvent {
     #[serde(default)]
     pub round: usize,
     #[serde(default)]
-    pub roles: Vec<String>,
+    pub roles: Vec<RoleInfo>,
     #[serde(default)]
     pub params: BTreeMap<String, Value>,
     #[serde(default)]

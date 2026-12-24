@@ -18,6 +18,7 @@ pub struct CliArgs {
     pub max_steps: Option<usize>,
     pub params: std::collections::BTreeMap<String, Value>,
     pub script_path: Option<String>,
+    pub orch_path: Option<String>,
     pub verbose: bool,
 }
 
@@ -36,7 +37,7 @@ pub enum Command {
 pub fn parse(argv: &[String]) -> Result<CliArgs> {
     if argv.len() < 2 {
         bail!(
-            "usage:\n  baton init <file.orch.yml|file.orchestrator.yml> [--force]\n  baton check <file.score.yml> [--enable <plugin>]... [--types]\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--roles N] [--rounds N] [--seed N] [--max-steps N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]"
+            "usage:\n  baton init <file.orch.yml|file.orchestrator.yml> [--force]\n  baton check <file.score.yml> [--enable <plugin>]... [--types]\n  baton play <file.score.yml> [--enable <plugin>]...\n  baton fmt <file.score.yml> [--to zh|en|score]\n  baton rehearsal <file.score.yml> [--enable <plugin>]... [--orch file.orch.yml] [--roles N] [--rounds N] [--seed N] [--max-steps N] [--param k=v]... [--script file.jsonl] [--verbose]\n  baton explain [--zh|--en|--score]"
         );
     }
     let command = match argv[1].as_str() {
@@ -111,6 +112,11 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
             "--script" => {
                 let val = argv.get(i + 1).context("`--script` requires a file path")?;
                 args.script_path = Some(val.clone());
+                i += 2;
+            }
+            "--orch" => {
+                let val = argv.get(i + 1).context("`--orch` requires a file path")?;
+                args.orch_path = Some(val.clone());
                 i += 2;
             }
             "--to" => {

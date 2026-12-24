@@ -2,6 +2,7 @@
 // (scripted or seeded-random), then summarises calls, logs, and issues.
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -12,10 +13,12 @@ use crate::machine::emit::{CallVerb, LogData};
 use crate::machine::exec::block::BlockTable;
 use crate::machine::settle::{apply_retry_reply, apply_wake_replies};
 use crate::machine::state::checkpoint::{init_checkpoint, Checkpoint};
+use crate::machine::state::types::RoleInfo;
 use crate::protocol::wire::log_to_json;
 use crate::score::schema::{ActionSpec, Score};
 use crate::score::syntax::brace;
 use crate::score::syntax::slot::{parse_slot_spec, SlotKind};
+use crate::score::tools::csv;
 
 // Options for in-memory simulated execution (`baton rehearsal`).
 #[derive(Debug, Clone, Default)]
@@ -26,6 +29,7 @@ pub struct RehearsalOpts {
     pub max_steps: Option<usize>,
     pub params: BTreeMap<String, Value>,
     pub script_path: Option<String>,
+    pub orch_path: Option<String>,
     pub verbose: bool,
 }
 
@@ -41,8 +45,23 @@ struct ScriptLine {
 // Run a score in memory with a mock upstream (scripted or seeded-random replies) and print a summary.
 pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
     let blocks = BlockTable::from_score(score);
-    let role_names: Vec<String> = (1..=opts.roles.max(1)).map(|i| format!("r{i}")).collect();
     let mut params = normalize_params(&opts.params);
+    let role_list = if let Some(orch_path) = &opts.orch_path {
+        let (roles, max_rounds) = load_orch_start(Path::new(orch_path))?;
+        if let Some(mr) = max_rounds {
+            params
+                .entry("max_rounds".into())
+                .or_insert_with(|| json!(mr));
+        }
+        roles
+    } else {
+        (1..=opts.roles.max(1))
+            .map(|i| RoleInfo {
+                name: format!("r{i}"),
+                ..Default::default()
+            })
+            .collect()
+    };
     params
         .entry("rounds".into())
         .or_insert_with(|| json!(opts.rounds));
@@ -63,7 +82,7 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
         None => Vec::new(),
     };
     let mut script_used = vec![false; script.len()];
-    let mut cp = init_checkpoint(score, 0, &role_names, params);
+    let mut cp = init_checkpoint(score, 0, &role_list, params);
 
     let mut steps = 0usize;
     let mut calls: BTreeMap<String, usize> = BTreeMap::new();
@@ -366,4 +385,92 @@ fn print_summary(
             println!("  {s}");
         }
     }
+}
+
+fn load_orch_start(path: &Path) -> Result<(Vec<RoleInfo>, Option<usize>)> {
+    let text = fs::read_to_string(path)
+        .with_context(|| format!("reading orch file `{}`", path.display()))?;
+    let doc: Value = serde_yaml::from_str(&text)
+        .with_context(|| format!("parsing orch file `{}`", path.display()))?;
+    let max_rounds = doc
+        .get("max_rounds")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut role_list = Vec::new();
+
+    if let Some(roles_map) = doc.get("roles").and_then(Value::as_object) {
+        for (group, spec) in roles_map {
+            let label = spec
+                .get("label")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let mut vars = BTreeMap::new();
+            if let Some(vm) = spec.get("vars").and_then(Value::as_object) {
+                for (k, v) in vm {
+                    if let Some(s) = v.as_str() {
+                        vars.insert(k.clone(), s.to_string());
+                    } else {
+                        vars.insert(k.clone(), v.to_string());
+                    }
+                }
+            }
+            if let Some(csv_rel) = spec.get("from").and_then(Value::as_str) {
+                let csv_path = base_dir.join(csv_rel);
+                let mut records = csv::read_csv(&csv_path)?;
+                if records.is_empty() {
+                    anyhow::bail!("CSV `{}` is empty", csv_path.display());
+                }
+                let header = records.remove(0);
+                let rows = records;
+                let label_at = header.iter().position(|h| h == "label");
+                for (idx, row) in rows.into_iter().enumerate() {
+                    let key = format!("{group}_{idx}");
+                    let mut row_vars = vars.clone();
+                    let mut row_label = label.clone();
+                    for (i, (col, val)) in header.iter().zip(row).enumerate() {
+                        if label_at == Some(i) {
+                            row_label = Some(val);
+                        } else {
+                            row_vars.insert(col.clone(), val);
+                        }
+                    }
+                    role_list.push(RoleInfo {
+                        name: key,
+                        group: group.clone(),
+                        label: row_label,
+                        vars: row_vars,
+                    });
+                }
+            } else if let Some(count) = spec.get("count").and_then(Value::as_u64) {
+                for idx in 0..count {
+                    let key = format!("{group}_{idx}");
+                    let mut row_vars = vars.clone();
+                    row_vars.insert("name".into(), key.clone());
+                    row_vars.insert("index".into(), idx.to_string());
+                    let row_label = label
+                        .as_deref()
+                        .map(|p| {
+                            p.replace("{{index}}", &idx.to_string())
+                                .replace("{{name}}", &key)
+                        })
+                        .or_else(|| Some(key.clone()));
+                    role_list.push(RoleInfo {
+                        name: key,
+                        group: group.clone(),
+                        label: row_label,
+                        vars: row_vars,
+                    });
+                }
+            } else {
+                role_list.push(RoleInfo {
+                    name: group.clone(),
+                    group: group.clone(),
+                    label: label.or_else(|| Some(group.clone())),
+                    vars,
+                });
+            }
+        }
+    }
+    Ok((role_list, max_rounds))
 }
