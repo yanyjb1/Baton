@@ -9,18 +9,19 @@ use crate::score::syntax::lexicon::{self as keyword, Keyword};
 pub fn convert_keywords(input: &str, style: Style) -> String {
     let inner = keyword::inner_keys();
     let mut out = Vec::new();
-    let mut block_indent: Option<usize> = None;
+    let mut skip_indent: Option<usize> = None;
+    let mut in_static_section = false;
 
     for line in input.lines() {
         let indent = leading_spaces(line);
         let trimmed = line.trim();
 
-        if let Some(base) = block_indent {
+        if let Some(base) = skip_indent {
             if trimmed.is_empty() || indent > base {
                 out.push(rewrite_template_tags(line, style));
                 continue;
             }
-            block_indent = None;
+            skip_indent = None;
         }
 
         if trimmed.is_empty() || trimmed.starts_with('#') {
@@ -31,25 +32,26 @@ pub fn convert_keywords(input: &str, style: Style) -> String {
         let (code, comment) = split_trailing_comment(line);
 
         let rewritten = if indent == 0 && !trimmed.starts_with('-') {
+            in_static_section = is_static_top_section(code);
             rewrite_key_on_line(code, keyword::TOP_KEYS, style)
+        } else if in_static_section {
+            code.to_string()
         } else {
             let step_rw = rewrite_key_on_line(code, &inner, style);
             let flow_rw = rewrite_flow_map_keys(&step_rw, &inner, style);
             rewrite_source_map_keys(&flow_rw, style)
         };
         let with_tags = rewrite_template_tags(&rewritten, style);
-        let with_expr = rewrite_expr_keys_line(&with_tags, style);
+        let with_expr = if in_static_section {
+            with_tags
+        } else {
+            rewrite_expr_keys_line(&with_tags, style)
+        };
         out.push(format!("{with_expr}{comment}"));
 
         let code_trim = code.trim_end();
-        if code_trim.ends_with('|')
-            || code_trim.ends_with("|-")
-            || code_trim.ends_with("|+")
-            || code_trim.ends_with('>')
-            || code_trim.ends_with(">-")
-            || code_trim.ends_with(">+")
-        {
-            block_indent = Some(indent);
+        if is_block_scalar(code_trim) || (!in_static_section && is_data_map_header(code_trim)) {
+            skip_indent = Some(indent);
         }
     }
 
@@ -72,43 +74,92 @@ fn is_key_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-// Rewrite the leading YAML mapping key (optionally after `- ` list prefix).
-fn rewrite_key_on_line(code: &str, table: &[Keyword], style: Style) -> String {
+fn is_block_scalar(code_trim: &str) -> bool {
+    matches!(
+        code_trim
+            .rsplit_once(':')
+            .map(|(_, v)| v.trim())
+            .unwrap_or(""),
+        "|" | "|-" | "|+" | ">" | ">-" | ">+"
+    )
+}
+
+// Parse the leading YAML mapping key (optionally after `- ` list prefix).
+// Returns `(key_start, key, after_key)` where `after_key` starts with `:`.
+fn leading_key(code: &str) -> Option<(usize, &str, &str)> {
     let bytes = code.as_bytes();
     let mut pos = 0;
-    while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
+    while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
         pos += 1;
     }
     if code[pos..].starts_with("- ") {
         pos += 2;
-        while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
+        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t') {
             pos += 1;
         }
     }
-    let start = pos;
-    let rest = &code[start..];
+    let rest = &code[pos..];
     let key_len = rest
         .char_indices()
         .take_while(|(_, c)| is_key_char(*c))
         .map(|(i, c)| i + c.len_utf8())
-        .last()
-        .unwrap_or(0);
-    if key_len == 0 {
-        return code.to_string();
-    }
+        .last()?;
     let after = &rest[key_len..];
-    if !after.starts_with(':') {
-        return code.to_string();
+    after.starts_with(':').then_some((pos, &rest[..key_len], after))
+}
+
+fn read_ident<'a>(
+    line: &'a str,
+    start: usize,
+    first: char,
+    chars: &mut std::iter::Peekable<std::str::CharIndices<'a>>,
+) -> (&'a str, usize) {
+    let mut end = start + first.len_utf8();
+    while let Some(&(ni, nc)) = chars.peek() {
+        if is_key_char(nc) {
+            end = ni + nc.len_utf8();
+            chars.next();
+        } else {
+            break;
+        }
     }
-    let key = &rest[..key_len];
-    if let Some(target) = lookup(table, key, style) {
-        format!("{}{}{}", &code[..start], target, after)
-    } else {
-        code.to_string()
+    (&line[start..end], end)
+}
+
+// Rewrite the leading YAML mapping key (optionally after `- ` list prefix).
+fn rewrite_key_on_line(code: &str, table: &[Keyword], style: Style) -> String {
+    let Some((start, key, after)) = leading_key(code) else {
+        return code.to_string();
+    };
+    match lookup(table, key, style) {
+        Some(target) => format!("{}{}{}", &code[..start], target, after),
+        None => code.to_string(),
     }
 }
 
-// Rewrite keys inside inline YAML flow maps such as `{ 对象: roles, 模板: 开局 }`.
+fn is_static_top_section(code: &str) -> bool {
+    let Some((_, key, _)) = leading_key(code) else {
+        return false;
+    };
+    keyword::TOP_KEYS.iter().any(|k| {
+        k.matches(key) && matches!(k.zh, "参数" | "角色" | "回合" | "关系" | "物")
+    })
+}
+
+fn is_data_key(key: &str) -> bool {
+    matches!(key, "fields" | "字段" | "value" | "值" | "log" | "记录")
+}
+
+fn is_flow_data_key(key: &str) -> bool {
+    is_data_key(key) || matches!(key, "where" | "条件")
+}
+
+// True when a line opens a multi-line user-data mapping (`fields:`, `字段:`, `value:`, `值:`, `log:`, `记录:`).
+fn is_data_map_header(code_trim: &str) -> bool {
+    leading_key(code_trim).is_some_and(|(_, key, after)| after == ":" && is_data_key(key))
+}
+
+// Rewrite keys inside inline YAML flow maps, skipping user-data maps.
 fn rewrite_flow_map_keys(line: &str, table: &[Keyword], style: Style) -> String {
     if !line.contains('{') {
         return line.to_string();
@@ -116,8 +167,9 @@ fn rewrite_flow_map_keys(line: &str, table: &[Keyword], style: Style) -> String 
     let mut out = String::with_capacity(line.len());
     let mut chars = line.char_indices().peekable();
     let mut in_quote: Option<char> = None;
-    let mut brace_depth = 0usize;
+    let mut skip_stack: Vec<bool> = Vec::new();
     let mut expect_key = false;
+    let mut prev_key: Option<&str> = None;
 
     while let Some((idx, c)) = chars.next() {
         if let Some(q) = in_quote {
@@ -127,47 +179,42 @@ fn rewrite_flow_map_keys(line: &str, table: &[Keyword], style: Style) -> String 
             }
             continue;
         }
+        let brace_depth = skip_stack.len();
         match c {
             '"' | '\'' => {
                 in_quote = Some(c);
                 expect_key = false;
+                prev_key = None;
                 out.push(c);
             }
             '{' => {
-                brace_depth += 1;
+                let parent_skip = skip_stack.last().copied().unwrap_or(false);
+                skip_stack.push(parent_skip || prev_key.is_some_and(is_flow_data_key));
                 expect_key = true;
+                prev_key = None;
                 out.push(c);
             }
             '}' => {
-                brace_depth = brace_depth.saturating_sub(1);
+                skip_stack.pop();
                 expect_key = false;
+                prev_key = None;
                 out.push(c);
             }
             ',' if brace_depth > 0 => {
                 expect_key = true;
+                prev_key = None;
                 out.push(c);
             }
-            ' ' | '\t' => {
+            ':' | ' ' | '\t' => {
                 out.push(c);
             }
-            _ if brace_depth > 0 && expect_key && is_key_char(c) => {
-                let mut end = idx + c.len_utf8();
-                while let Some(&(ni, nc)) = chars.peek() {
-                    if is_key_char(nc) {
-                        end = ni + nc.len_utf8();
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                let word = &line[idx..end];
-                let rest = &line[end..];
-                if rest.starts_with(':') {
-                    if let Some(target) = lookup(table, word, style) {
-                        out.push_str(target);
-                    } else {
-                        out.push_str(word);
-                    }
+            _ if is_key_char(c) && (brace_depth == 0 || expect_key) => {
+                let (word, end) = read_ident(line, idx, c, &mut chars);
+                let is_key = line[end..].starts_with(':');
+                prev_key = is_key.then_some(word);
+                let in_data = skip_stack.last().copied().unwrap_or(false);
+                if brace_depth > 0 && is_key && !in_data {
+                    out.push_str(lookup(table, word, style).unwrap_or(word));
                 } else {
                     out.push_str(word);
                 }
@@ -175,6 +222,7 @@ fn rewrite_flow_map_keys(line: &str, table: &[Keyword], style: Style) -> String 
             }
             _ => {
                 expect_key = false;
+                prev_key = None;
                 out.push(c);
             }
         }
@@ -297,17 +345,7 @@ fn rewrite_expr_funcs(text: &str, style: Style) -> String {
             continue;
         }
         if is_key_char(c) {
-            let start = idx;
-            let mut end = idx + c.len_utf8();
-            while let Some(&(ni, nc)) = chars.peek() {
-                if is_key_char(nc) {
-                    end = ni + nc.len_utf8();
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            let word = &text[start..end];
+            let (word, _) = read_ident(text, idx, c, &mut chars);
             if matches!(chars.peek(), Some(&(_, '('))) {
                 match tables.iter().find_map(|t| lookup(t, word, style)) {
                     Some(target) => out.push_str(target.split('|').next().unwrap_or(target)),
@@ -325,48 +363,26 @@ fn rewrite_expr_funcs(text: &str, style: Style) -> String {
 
 // Rewrite builtin function names in the scalar value of an expression-bearing YAML key.
 fn rewrite_expr_keys_line(code: &str, style: Style) -> String {
-    let bytes = code.as_bytes();
-    let mut pos = 0;
-    while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
-        pos += 1;
-    }
-    if code[pos..].starts_with("- ") {
-        pos += 2;
-        while pos < bytes.len() && (bytes[pos] == b' ' || bytes[pos] == b'\t') {
-            pos += 1;
-        }
-    }
-    let rest = &code[pos..];
-
+    let rest = code.trim_start();
     // `each` loop header: `<bind> in <source>:` where source may hold builtin calls.
     if let Some(idx) = rest.find(" in ") {
         if rest.ends_with(':') && idx > 0 && rest[..idx].chars().all(is_key_char) {
-            let head = &code[..pos];
+            let lead = &code[..code.len() - rest.len()];
             let bind = &rest[..idx];
             let source = &rest[idx + 4..rest.len() - 1];
-            return format!("{head}{bind} in {}:", rewrite_expr_funcs(source, style));
+            return format!("{lead}{bind} in {}:", rewrite_expr_funcs(source, style));
         }
     }
-    let key_len = rest
-        .char_indices()
-        .take_while(|(_, c)| is_key_char(*c))
-        .map(|(i, c)| i + c.len_utf8())
-        .last()
-        .unwrap_or(0);
-    if key_len == 0 {
+    let Some((start, key, after)) = leading_key(code) else {
         return code.to_string();
-    }
-    let after = &rest[key_len..];
-    if !after.starts_with(':') {
-        return code.to_string();
-    }
-    let key = &rest[..key_len];
+    };
     if !matches!(key, "设" | "set" | "算" | "expr" | "条件" | "condition") {
         return code.to_string();
     }
     format!(
-        "{}:{}",
-        &code[..pos + key_len],
+        "{}{}:{}",
+        &code[..start],
+        key,
         rewrite_expr_value(&after[1..], style)
     )
 }

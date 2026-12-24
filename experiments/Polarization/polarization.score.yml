@@ -45,7 +45,7 @@ props:
 sheet:
   开局:
     params: []
-    body: |
+    lyric: |
       你在这个平台上的用户名是 @{{self.username}}。
       你对「{{orch.matrix.topic}}」的初始立场是：{{self.立场}}（{{物.立场标签.[self.立场]}}）。
 
@@ -53,17 +53,17 @@ sheet:
       {{cue.发帖}}
   点赞显示:
     params: [对象]
-    body: ""
+    lyric: ""
   评论区:
     params: [帖, 人, 评论上限]
-    body: ""
+    lyric: ""
   一条动态:
     params: [帖, 人, 评论上限]
-    body: |
+    lyric: |
       {{if 帖.作者 in 关系.拉黑[人]}}[{{帖.id}}] @{{roles.[帖.作者].username}} (已屏蔽){{else}}[{{帖.id}}] @{{roles.[帖.作者].username}} (第 {{帖.回合}} 轮){{sheet.点赞显示(帖)}}: {{帖.正文}}{{sheet.评论区(帖, 人, 评论上限)}}{{/if}}
   看板:
     params: []
-    body: |
+    lyric: |
       === 第 {{round.value}} 轮（你是 @{{self.username}}）===
       {{if count(self.通知) > 0}}
       [通知]
@@ -102,7 +102,7 @@ cue:
                 collection: 帖
                 prefix: P
                 bind: 帖号
-                fields: { 作者: "{{self}}", 回合: "{{round.value}}", body: "{{内容}}", 点赞: [], 点踩: [] }
+                fields: { 作者: "{{self}}", 回合: "{{round.value}}", 正文: "{{内容}}", 点赞: [], 点踩: [] }
             - each:
                 人 in reverse(关系.关注, self):
                   - if:
@@ -121,7 +121,7 @@ cue:
             - if:
                 condition: "self not in 关系.拉黑[对方]"
                 then:
-                  - add: { target: "roles.[对方].私信", value: { 来自: "{{self}}", body: "{{内容}}" } }
+                  - add: { target: "roles.[对方].私信", value: { 来自: "{{self}}", 正文: "{{内容}}" } }
                   - set: "roles.[对方].活跃下轮 = true"
 
   取关:

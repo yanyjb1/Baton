@@ -190,7 +190,7 @@ pub const STEP_KEYS: &[Keyword] = &[
 // Step sub-fields.
 pub const FIELD_KEYS: &[Keyword] = &[
     kw("参数", "params", "params", "模板参数名列表"),
-    kw("正文", "body", "body", "模板正文"),
+    kw("唱词", "lyric", "lyric", "模板唱词"),
     kw("格式", "format", "format", "动作回复行格式"),
     kw("说明", "description", "description", "动作说明"),
     kw("别名", "aliases", "aliases", "动作关键字别名"),

@@ -188,7 +188,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     score
                         .templates
                         .get(&w.模板)
-                        .map(|t| brace::action_refs(&t.正文))
+                        .map(|t| brace::action_refs(&t.唱词))
                         .unwrap_or_default()
                 };
                 for path in &w.发完清空 {
@@ -389,7 +389,7 @@ fn render_wake_for(
 ) {
     let mut rscope = scope.clone();
     rscope.insert("role".into(), json!(role_name));
-    let rendered = render_template(&score.templates, cp, &tpl.正文, &rscope);
+    let rendered = render_template(&score.templates, cp, &tpl.唱词, &rscope);
     out.insert(role_name.to_string(), expand_action_menus(score, &rendered));
 }
 

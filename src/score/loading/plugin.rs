@@ -41,8 +41,8 @@ struct PluginPatch {
 struct TemplatePatch {
     #[serde(default, alias = "params")]
     参数: Vec<String>,
-    #[serde(alias = "body")]
-    正文: String,
+    #[serde(alias = "lyric")]
+    唱词: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,21 +103,21 @@ pub fn merge_plugin_yaml(score: &mut Score, text: &str, expected_name: &str) -> 
             if !tpl_patch.参数.is_empty() {
                 if existing.参数.is_empty() {
                     existing.参数 = tpl_patch.参数.clone();
-                    existing.正文 = format!("{}{}", tpl_patch.正文, existing.正文);
+                    existing.唱词 = format!("{}{}", tpl_patch.唱词, existing.唱词);
                 } else if existing.参数 != tpl_patch.参数 {
                     bail!("插件 `{expected_name}` 不能覆盖已有模板 `{tpl_name}` 的 `参数`");
                 } else {
-                    existing.正文.push_str(&tpl_patch.正文);
+                    existing.唱词.push_str(&tpl_patch.唱词);
                 }
             } else {
-                existing.正文.push_str(&tpl_patch.正文);
+                existing.唱词.push_str(&tpl_patch.唱词);
             }
         } else {
             score.templates.insert(
                 tpl_name.clone(),
                 TemplateSpec {
                     参数: tpl_patch.参数.clone(),
-                    正文: tpl_patch.正文.clone(),
+                    唱词: tpl_patch.唱词.clone(),
                 },
             );
         }

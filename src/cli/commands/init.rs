@@ -104,7 +104,7 @@ fn generate_score_scaffold(src: &Path, doc: &Value) -> String {
     out.push_str("\n关系:\n  {}\n");
     out.push_str("\n物:\n  {}\n");
     out.push_str(
-        "\n模板:\n  主提示:\n    正文: |\n      你是 {{role.name}}，当前是第 {{round.value}} 回合。\n      可选动作：\n      - {{动作.发言}}\n",
+        "\n模板:\n  主提示:\n    唱词: |\n      你是 {{role.name}}，当前是第 {{round.value}} 回合。\n      可选动作：\n      - {{动作.发言}}\n",
     );
     out.push_str(
         "\n动作:\n  发言:\n    格式: \"SAY: {{内容}}\"\n    说明: \"发言内容\"\n    执行:\n      - 设: \"round.发言数 = round.发言数 + 1\"\n",

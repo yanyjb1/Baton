@@ -48,8 +48,8 @@ pub struct Score {
 pub struct TemplateSpec {
     #[serde(default, alias = "params")]
     pub 参数: Vec<String>,
-    #[serde(alias = "body")]
-    pub 正文: String,
+    #[serde(alias = "lyric")]
+    pub 唱词: String,
 }
 
 // A reusable callable function with local parameters, non-suspending steps, and an optional return expression.
@@ -309,7 +309,7 @@ pub struct WakeStep {
 pub struct SayStep {
     #[serde(default = "default_all", alias = "to", alias = "targets")]
     pub 对象: String,
-    #[serde(alias = "text", alias = "body", alias = "话术")]
+    #[serde(alias = "text", alias = "话术")]
     pub 内容: String,
 }
 

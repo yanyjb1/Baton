@@ -25,15 +25,15 @@ pub fn check_score(score: &Score) -> Vec<String> {
 
     // Every `{{动作.x}}` a template advertises must resolve to a declared action.
     for (tpl_name, tpl) in &score.templates {
-        for act_name in brace::action_refs(&tpl.正文) {
+        for act_name in brace::action_refs(&tpl.唱词) {
             if !score.actions.contains_key(&act_name) {
                 errors.push(format!(
                     "模板 `{tpl_name}` 引用了不存在的动作 `动作.{act_name}`"
                 ));
             }
         }
-        check_template_blocks(tpl_name, &tpl.正文, &mut errors);
-        check_template_inline_rng(tpl_name, &tpl.正文, &mut errors);
+        check_template_blocks(tpl_name, &tpl.唱词, &mut errors);
+        check_template_inline_rng(tpl_name, &tpl.唱词, &mut errors);
     }
 
     for (func_name, func) in &score.funcs {

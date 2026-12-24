@@ -181,7 +181,7 @@ fn eval_template_call(
         let val = resolve_value(cp, &Value::String(raw_arg.trim().to_string()), scope);
         inner.insert(param.clone(), val);
     }
-    let rendered = render_with_depth(templates, cp, &tpl.正文, &inner, depth + 1);
+    let rendered = render_with_depth(templates, cp, &tpl.唱词, &inner, depth + 1);
     Some(rendered.trim_end_matches('\n').to_string())
 }
 
