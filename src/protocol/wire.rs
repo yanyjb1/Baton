@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::machine::advance::{advance, drain};
-use crate::machine::emit::{Call, LogData};
+use crate::machine::emit::{Call, CallVerb, LogData};
 use crate::machine::exec::block::BlockTable;
 use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::schema::Score;
@@ -30,6 +30,8 @@ pub struct InboundEvent {
     pub call: Option<String>,
     #[serde(default)]
     pub result: Option<Value>,
+    #[serde(default)]
+    pub reason: Option<String>,
 }
 
 // What the machine wants next: a terminal call frame, or a log frame carrying the resumable state.
@@ -110,12 +112,27 @@ pub fn pump(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Result<O
     }
 }
 
-// Encode one call frame, attaching the given state snapshot.
-pub fn emit_call(out: &mut impl Write, verb: &str, args: Value, state: &Checkpoint) -> Result<()> {
-    let frame = json!({ "call": verb, "args": args, "state": state });
+// Encode one call frame: render the typed verb into `{call, args}` and attach its state snapshot.
+pub fn emit_call(out: &mut impl Write, verb: &CallVerb, state: &Checkpoint) -> Result<()> {
+    let (call, args) = call_frame(verb);
+    let frame = json!({ "call": call, "args": args, "state": state });
     writeln!(out, "{frame}")?;
     out.flush()?;
     Ok(())
+}
+
+// The single place mapping a typed verb to its wire name and argument object.
+fn call_frame(verb: &CallVerb) -> (&'static str, Value) {
+    match verb {
+        CallVerb::Say { to, text } => ("say", json!({ "to": to, "text": text })),
+        CallVerb::Wake(map) => ("wake", serde_json::to_value(map).unwrap_or(Value::Null)),
+        CallVerb::Probe { who, ask, times } => {
+            ("probe", json!({ "who": who, "ask": ask, "times": times }))
+        }
+        CallVerb::NextRound => ("next_round", json!({})),
+        CallVerb::Retry { role } => ("retry", json!({ "role": role })),
+        CallVerb::Stop => ("stop", json!({})),
+    }
 }
 
 // Encode one log frame with the state that lets the host resume after echoing `result{call:log}`.
@@ -129,7 +146,7 @@ pub fn emit_log(out: &mut impl Write, data: Value, state: &Checkpoint) -> Result
 // Write whatever the machine yielded next to `out`.
 pub fn emit_outcome(out: &mut impl Write, outcome: Outcome) -> Result<()> {
     match outcome {
-        Outcome::Call(call) => emit_call(out, call.verb, call.args, &call.state),
+Outcome::Call(call) => emit_call(out, &call.verb, &call.state),
         Outcome::Log(data, state) => emit_log(out, data, &state),
     }
 }

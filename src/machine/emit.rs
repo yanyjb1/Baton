@@ -61,10 +61,23 @@ pub struct MissingItem {
     pub missing: Vec<String>,
 }
 
-// One wire call the machine suspends on: a verb, its argument object, and the resumable state snapshot.
+// The typed verb the machine suspends on: one variant per built-in call, args in Rust fields.
+pub enum CallVerb {
+    Say { to: String, text: String },
+    Wake(BTreeMap<String, String>),
+    Probe {
+        who: Vec<String>,
+        ask: Vec<String>,
+        times: usize,
+    },
+    NextRound,
+    Retry { role: String },
+    Stop,
+}
+
+// One wire call the machine suspends on: the typed verb plus the resumable state snapshot.
 pub struct Call {
-    pub verb: &'static str,
-    pub args: Value,
+    pub verb: CallVerb,
     pub state: Checkpoint,
 }
 

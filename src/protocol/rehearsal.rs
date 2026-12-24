@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::machine::advance::{advance, drain};
-use crate::machine::emit::LogData;
+use crate::machine::emit::{CallVerb, LogData};
 use crate::machine::exec::block::BlockTable;
 use crate::machine::settle::{apply_retry_reply, apply_wake_replies};
 use crate::machine::state::checkpoint::{init_checkpoint, Checkpoint};
@@ -101,12 +101,12 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
 
         match out.call {
             Some(call) => {
-                *calls.entry(call.verb.to_string()).or_default() += 1;
+                *calls.entry(call_verb_name(&call.verb).to_string()).or_default() += 1;
                 if opts.verbose {
-                    println!("[call] {} round={} args={}", call.verb, cp.round, call.args);
+                    println!("[call] {} round={}", call_verb_name(&call.verb), cp.round);
                 }
                 match call.verb {
-                    "wake" => {
+                    CallVerb::Wake(_) => {
                         if let Some(pending) = cp.pending_wake.take() {
                             let mut replies = BTreeMap::new();
                             for role in &pending.roles {
@@ -131,7 +131,7 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
                             apply_wake_replies(score, &blocks, &mut cp, &pending, &replies)?;
                         }
                     }
-                    "retry" => {
+                    CallVerb::Retry { .. } => {
                         if let Some(pending) = cp.pending_retry.take() {
                             let mut replies = BTreeMap::new();
                             let reply = take_script_reply(
@@ -154,11 +154,10 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
                             apply_retry_reply(score, &blocks, &mut cp, &pending, &replies)?;
                         }
                     }
-                    "say" | "probe" => {}
-                    "next_round" => {
+                    CallVerb::NextRound => {
                         cp.round += 1;
                     }
-                    "stop" => break,
+                    CallVerb::Stop => break,
                     _ => {}
                 }
             }
@@ -328,6 +327,18 @@ fn summarize_relations(rels: Option<&Value>) -> String {
         }
     }
     parts.join(" ")
+}
+
+// The wire name of a call verb, used only for rehearsal's tally and verbose labels.
+fn call_verb_name(verb: &CallVerb) -> &'static str {
+    match verb {
+        CallVerb::Say { .. } => "say",
+        CallVerb::Wake(_) => "wake",
+        CallVerb::Probe { .. } => "probe",
+        CallVerb::NextRound => "next_round",
+        CallVerb::Retry { .. } => "retry",
+        CallVerb::Stop => "stop",
+    }
 }
 
 fn print_summary(

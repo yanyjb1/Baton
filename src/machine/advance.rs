@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use crate::machine::emit::{relation_logs, Call, LogData, Output};
+use crate::machine::emit::{relation_logs, Call, CallVerb, LogData, Output};
 use crate::machine::eval::path::{read_path, write_path};
 use crate::machine::eval::reply::format_action_menu;
 use crate::machine::eval::source::{resolve_data_value, resolve_source, resolve_value};
@@ -38,11 +38,10 @@ pub(crate) fn drain(cp: &mut Checkpoint) -> Option<LogData> {
     cp.pending_logs.pop_front()
 }
 
-fn call(cp: &Checkpoint, verb: &'static str, args: Value) -> Output {
+fn call(cp: &Checkpoint, verb: CallVerb) -> Output {
     Output {
         call: Some(Call {
             verb,
-            args,
             state: cp.clone(),
         }),
         emit: None,
@@ -52,7 +51,7 @@ fn call(cp: &Checkpoint, verb: &'static str, args: Value) -> Output {
 fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Result<Output> {
     loop {
         let Some(top_idx) = cp.pc_stack.len().checked_sub(1) else {
-            return Ok(call(cp, "stop", json!({})));
+            return Ok(call(cp, CallVerb::Stop));
         };
         let block_id = cp.pc_stack[top_idx].block_id.clone();
         let step_idx = cp.pc_stack[top_idx].step_idx;
@@ -202,11 +201,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     roles: role_list,
                     action_order,
                 });
-                return Ok(call(
-                    cp,
-                    "wake",
-                    Value::Object(args.into_iter().map(|(k, v)| (k, json!(v))).collect()),
-                ));
+                return Ok(call(cp, CallVerb::Wake(args)));
             }
             Step::说(s) => {
                 let to = render_template(&score.templates, cp, &s.对象, &scope);
@@ -222,7 +217,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                         },
                     ));
                 }
-                return Ok(call(cp, "say", json!({ "to": to, "text": text })));
+                return Ok(call(cp, CallVerb::Say { to, text }));
             }
             Step::探针(p) => {
                 let who: Vec<String> = resolve_source(cp, &p.对象, &scope)
@@ -236,11 +231,11 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 }
                 let ask = render_template(&score.templates, cp, &p.话术, &scope);
                 let times = p.次数.max(1);
-                return Ok(call(
-                    cp,
-                    "probe",
-                    json!({ "who": who, "ask": [ask], "times": times }),
-                ));
+                return Ok(call(cp, CallVerb::Probe {
+                    who,
+                    ask: vec![ask],
+                    times,
+                }));
             }
             Step::推进回合(spec) => {
                 // Capture carried-over fields before resetting round-scoped variables for the next round.
@@ -258,7 +253,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     cp.round_vars.insert(k, v);
                 }
                 cp.pc_stack[top_idx].step_idx += 1;
-                return Ok(call(cp, "next_round", json!({})));
+                return Ok(call(cp, CallVerb::NextRound));
             }
             Step::重问(r) => {
                 let role = render_template(&score.templates, cp, &r.角色, &scope);
@@ -268,11 +263,11 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     action_order,
                 });
                 cp.pc_stack[top_idx].step_idx += 1;
-                return Ok(call(cp, "retry", json!({ "role": role })));
+                return Ok(call(cp, CallVerb::Retry { role }));
             }
             Step::结束(_) => {
                 cp.pc_stack.clear();
-                return Ok(call(cp, "stop", json!({})));
+                return Ok(call(cp, CallVerb::Stop));
             }
         }
     }

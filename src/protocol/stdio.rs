@@ -81,7 +81,11 @@ pub fn run_stdio(score: &Score) -> Result<()> {
                 )?;
                 emit_outcome(&mut out, pump(score, &blocks, state)?)?;
             }
-            "end" => break,
+            "end" => {
+                let reason = evt.reason.as_deref().unwrap_or("unspecified");
+                eprintln!("baton: upstream ended the run: {reason}");
+                break;
+            }
             other => eprintln!("baton: ignoring unknown event `{other}`"),
         }
     }
