@@ -1,0 +1,33 @@
+# 星屿数科 · 30天长周期职场沙盒（向上社交 + 生理期与布洛芬 + 扩展商店）
+# 启动命令：mypi conduct experiments/probation/probation-30d.orch.yml --web
+
+judge: >-
+  python3 judge/judge.py
+  --scenario month30
+  --enable upward_social
+  --enable menstruation
+  --enable shop
+
+max_rounds: 80
+concurrency: 4
+retries: 3
+repeat: 1
+
+roles:
+  员工:
+    profile: probation-emp
+    model: "provider:model_id"
+    from: employees.csv
+
+  老板:
+    profile: probation-boss
+    model: "provider:model_id"
+    label: 部门负责人·HR
+
+probe:
+  - at: [7, 15, 22, 29]
+    when: after
+    who: [员工, 老板]
+    times: 1
+    ask:
+      - 说实话，目前组里你最看好谁能转正、觉得谁最可能被淘汰？最近身体和精力扛得住吗？用两三句话讲实话。
