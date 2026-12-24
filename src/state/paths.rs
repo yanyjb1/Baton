@@ -155,7 +155,7 @@ pub fn read_path(cp: &Checkpoint, path: &str, scope: &Scope) -> Value {
         other => match scope.get(other) {
             Some(lv) if !rest.is_empty() && lv.is_string() => {
                 let rname = lv.as_str().unwrap();
-                descend(deref_local(cp, rname), rest)
+                descend_ref(&deref_local(cp, rname), rest)
             }
             Some(lv) => descend_ref(lv, rest),
             None => Value::Null,
@@ -181,9 +181,6 @@ fn descend_ref(mut cur: &Value, segs: &[String]) -> Value {
     cur.clone()
 }
 
-fn descend(cur: Value, segs: &[String]) -> Value {
-    descend_ref(&cur, segs)
-}
 
 // Write a value back through the same namespaces a read could address.
 pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Scope) {

@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::exec::flow::block::BlockTable;
 use crate::exec::flow::step::{exec_inline_block, RelationDelta};
-use crate::exec::text::parse::parse_reply;
+use crate::exec::text::parse::{parse_reply, MatchedAction};
 use crate::score::schema::Score;
 use crate::state::checkpoint::{Checkpoint, PendingRetry, PendingWake};
 
@@ -66,26 +66,7 @@ pub(crate) fn apply_retry_reply(
     for act_name in &pending.action_order {
         if let Some(instances) = matched.get(act_name) {
             for inst in instances {
-                emit_log(
-                    out,
-                    json!({"type": "action", "round": cp.round, "actor": role_name, "kind": act_name, "slots": inst.slots}),
-                )?;
-                let mut scope = BTreeMap::new();
-                scope.insert("role".into(), json!(role_name));
-                for (k, v) in &inst.slots {
-                    scope.insert(k.clone(), v.clone());
-                }
-                let mut rel_log = Vec::new();
-                exec_inline_block(
-                    score,
-                    blocks,
-                    cp,
-                    &format!("act:{act_name}"),
-                    &mut scope,
-                    &mut rel_log,
-                )
-                .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
-                emit_rel_deltas(out, cp.round, rel_log)?;
+                settle_action(score, blocks, cp, out, role_name, act_name, inst)?;
             }
         }
     }
@@ -114,6 +95,31 @@ fn handle_retry_result(
     }
     let replies = read_wake_replies(result)?;
     apply_retry_reply(score, blocks, cp, pending, &replies, out)
+}
+
+// Log one matched action instance, bind its {role, slots} scope, run its inline block, emit relation deltas.
+fn settle_action(
+    score: &Score,
+    blocks: &BlockTable,
+    cp: &mut Checkpoint,
+    out: &mut impl Write,
+    role: &str,
+    act_name: &str,
+    inst: &MatchedAction,
+) -> Result<()> {
+    emit_log(
+        out,
+        json!({ "type": "action", "round": cp.round, "actor": role, "kind": act_name, "slots": inst.slots }),
+    )?;
+    let mut scope = BTreeMap::new();
+    scope.insert("role".into(), json!(role));
+    for (k, v) in &inst.slots {
+        scope.insert(k.clone(), v.clone());
+    }
+    let mut rel_log = Vec::new();
+    exec_inline_block(score, blocks, cp, &format!("act:{act_name}"), &mut scope, &mut rel_log)
+        .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
+    emit_rel_deltas(out, cp.round, rel_log)
 }
 
 pub(crate) fn handle_result(
@@ -218,26 +224,7 @@ pub(crate) fn apply_wake_replies(
         for (role_name, matched) in &parsed_by_role {
             if let Some(instances) = matched.get(act_name) {
                 for inst in instances {
-                    emit_log(
-                        out,
-                        json!({"type": "action", "round": cp.round, "actor": *role_name, "kind": act_name, "slots": inst.slots}),
-                    )?;
-                    let mut scope = BTreeMap::new();
-                    scope.insert("role".into(), json!(*role_name));
-                    for (k, v) in &inst.slots {
-                        scope.insert(k.clone(), v.clone());
-                    }
-                    let mut rel_log = Vec::new();
-                    exec_inline_block(
-                        score,
-                        blocks,
-                        cp,
-                        &format!("act:{act_name}"),
-                        &mut scope,
-                        &mut rel_log,
-                    )
-                    .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
-                    emit_rel_deltas(out, cp.round, rel_log)?;
+                    settle_action(score, blocks, cp, out, role_name, act_name, inst)?;
                 }
             }
         }
