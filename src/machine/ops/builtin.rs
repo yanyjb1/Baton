@@ -2,30 +2,31 @@ use serde_json::{json, Value};
 
 use crate::machine::ops::rng::Rng;
 use crate::machine::ops::value::{as_num, num_json};
+use crate::score::syntax::lexicon::OpId;
 
 // Pure built-in operators invoked through `设.调用` or inline `函数(...)` calls.
 // RNG operators advance `cp.rng` when invoked via `设.调用`.
-pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
-    match name {
-        "限制范围" | "clamp" => {
+pub fn call_builtin(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
+    match op {
+        OpId::Clamp => {
             let v = args.first().and_then(as_num).unwrap_or(0.0);
             let lo = args.get(1).and_then(as_num).unwrap_or(0.0);
             let hi = args.get(2).and_then(as_num).unwrap_or(1.0);
             json!(v.clamp(lo, hi))
         }
-        "最大" | "max" => match args.iter().filter_map(as_num).reduce(f64::max) {
+        OpId::Max => match args.iter().filter_map(as_num).reduce(f64::max) {
             Some(v) => num_json(v),
             None => Value::Null,
         },
-        "最小" | "min" => match args.iter().filter_map(as_num).reduce(f64::min) {
+        OpId::Min => match args.iter().filter_map(as_num).reduce(f64::min) {
             Some(v) => num_json(v),
             None => Value::Null,
         },
-        "概率" | "chance" => {
+        OpId::Chance => {
             let p = args.first().and_then(as_num).unwrap_or(0.0);
             json!(rng.chance(p))
         }
-        "随机小数" | "rand_float" => {
+        OpId::RandFloat => {
             let lo = args.first().and_then(as_num).unwrap_or(0.0);
             let hi = args.get(1).and_then(as_num).unwrap_or(1.0);
             if lo >= hi {
@@ -34,7 +35,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 json!(lo + rng.next_f64() * (hi - lo))
             }
         }
-        "随机整数" | "rand_int" => {
+        OpId::RandInt => {
             let lo = args.first().and_then(as_num).unwrap_or(0.0) as i64;
             let hi = args.get(1).and_then(as_num).unwrap_or(lo as f64) as i64;
             if lo >= hi {
@@ -44,14 +45,14 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 json!(lo + rng.gen_range(0, span) as i64)
             }
         }
-        "选一个" | "choose" | "pick" => match args.first() {
+        OpId::Choose => match args.first() {
             Some(Value::Array(arr)) if !arr.is_empty() => {
                 let idx = rng.gen_range(0, arr.len());
                 arr[idx].clone()
             }
             _ => Value::Null,
         },
-        "洗牌" | "shuffle" => match args.first() {
+        OpId::Shuffle => match args.first() {
             Some(Value::Array(arr)) => {
                 let mut copy = arr.clone();
                 rng.shuffle(&mut copy);
@@ -59,19 +60,19 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             }
             _ => Value::Array(vec![]),
         },
-        "计数" | "count" => match args.first() {
+        OpId::Count => match args.first() {
             Some(Value::Array(arr)) => json!(arr.len()),
             Some(Value::Object(map)) => json!(map.len()),
             _ => json!(0),
         },
-        "取前" | "take" => {
+        OpId::Take => {
             let n = args.get(1).and_then(as_num).unwrap_or(0.0).max(0.0) as usize;
             match args.first() {
                 Some(Value::Array(arr)) => Value::Array(arr.iter().take(n).cloned().collect()),
                 _ => Value::Array(vec![]),
             }
         }
-        "排序" | "sort" => {
+        OpId::Sort => {
             let mut items = args
                 .first()
                 .and_then(Value::as_array)
@@ -103,7 +104,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             });
             Value::Array(items)
         }
-        "包含" | "contains" => {
+        OpId::Contains => {
             let item = args.first().cloned().unwrap_or(Value::Null);
             let hit = args
                 .get(1)
@@ -111,7 +112,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 .is_some_and(|a| a.contains(&item));
             json!(hit)
         }
-        "差集" | "difference" => {
+        OpId::Difference => {
             let mut out: Vec<Value> = args
                 .first()
                 .and_then(Value::as_array)
@@ -126,12 +127,12 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             }
             Value::Array(out)
         }
-        "取整" | "floor" => {
+        OpId::Floor => {
             let v = args.first().and_then(as_num).unwrap_or(0.0);
             json!(v.floor() as i64)
         }
-        "按比例分配" | "allocate" => weighted_pool(args, rng),
-        "拼接" | "concat" | "join" => {
+        OpId::Allocate => weighted_pool(args, rng),
+        OpId::Concat => {
             let mut out = String::new();
             for a in args {
                 match a {
@@ -144,11 +145,11 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             }
             Value::String(out)
         }
-        "缺省" | "default" => match args.first() {
+        OpId::Default => match args.first() {
             Some(v) if !v.is_null() => v.clone(),
             _ => args.get(1).cloned().unwrap_or(Value::Null),
         },
-        "转整数" | "to_int" => match args.first() {
+        OpId::ToInt => match args.first() {
             Some(Value::Number(n)) => {
                 if let Some(i) = n.as_i64() {
                     json!(i)
@@ -173,7 +174,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 .unwrap_or(Value::Null),
             _ => Value::Null,
         },
-        "转小数" | "to_float" => match args.first() {
+        OpId::ToFloat => match args.first() {
             Some(Value::Number(n)) => n
                 .as_f64()
                 .filter(|f| f.is_finite())
@@ -188,7 +189,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
                 .unwrap_or(Value::Null),
             _ => Value::Null,
         },
-        "转布尔" | "to_bool" => match args.first() {
+        OpId::ToBool => match args.first() {
             Some(Value::Bool(b)) => json!(b),
             Some(Value::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
                 "true" | "是" | "1" => json!(true),
@@ -197,7 +198,7 @@ pub fn call_builtin(name: &str, args: &[Value], rng: &mut Rng) -> Value {
             },
             _ => Value::Null,
         },
-        other => crate::machine::ops::graph::call_graph_op(other, args, rng).unwrap_or(Value::Null),
+        _ => Value::Null,
     }
 }
 

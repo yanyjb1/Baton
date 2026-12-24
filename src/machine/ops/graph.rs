@@ -4,25 +4,27 @@ use serde_json::{json, Value};
 
 use crate::machine::ops::rng::Rng;
 use crate::machine::ops::value::{as_num, str_list};
+use crate::score::syntax::lexicon::OpId;
 
 // Generic relation-graph operators: query, measure, transform, and rule-based edge creation.
-pub fn call_graph_op(name: &str, args: &[Value], rng: &mut Rng) -> Option<Value> {
-    match name {
-        "反向" | "reverse" => Some(in_neighbors(args)),
-        "双向" | "mutual" => Some(mutual_neighbors(args)),
-        "共同连接" | "common" => Some(common_neighbors(args)),
-        "几步可达" | "reachable" => Some(k_hop_neighbors(args)),
-        "连出数" | "out_degree" => Some(out_degree(args)),
-        "连入数" | "in_degree" => Some(in_degree(args)),
-        "最短距离" | "distance" => Some(shortest_distance(args)),
-        "变双向" | "symmetrize" => Some(symmetrize(args)),
-        "反转" | "transpose" => Some(transpose(args)),
-        "合并关系" | "merge" => Some(merge_graphs(args, MergeMode::Union)),
-        "共同关系" | "intersect" => Some(merge_graphs(args, MergeMode::Intersect)),
-        "减去关系" | "subtract" => Some(merge_graphs(args, MergeMode::Diff)),
-        "随机重连" | "rewire" => Some(rewire_graph(args, rng)),
-        "按概率连边" | "connect_by_prob" => Some(connect_by_prob(args, rng)),
-        _ => None,
+// Non-graph `OpId`s (pure/query) map to `Value::Null`; callers dispatch through `call_op` first.
+pub fn call_graph_op(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
+    match op {
+        OpId::Reverse => in_neighbors(args),
+        OpId::Mutual => mutual_neighbors(args),
+        OpId::Common => common_neighbors(args),
+        OpId::Reachable => k_hop_neighbors(args),
+        OpId::OutDegree => out_degree(args),
+        OpId::InDegree => in_degree(args),
+        OpId::Distance => shortest_distance(args),
+        OpId::Symmetrize => symmetrize(args),
+        OpId::Transpose => transpose(args),
+        OpId::Merge => merge_graphs(args, MergeMode::Union),
+        OpId::Intersect => merge_graphs(args, MergeMode::Intersect),
+        OpId::Subtract => merge_graphs(args, MergeMode::Diff),
+        OpId::Rewire => rewire_graph(args, rng),
+        OpId::ConnectByProb => connect_by_prob(args, rng),
+        _ => Value::Null,
     }
 }
 

@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 pub use crate::score::syntax::expr::{parse_expr, BinOp, CallArg, Expr, UnaryOp};
 
 use crate::machine::eval::path::{read_path, Scope};
-use crate::machine::ops::builtin::call_builtin;
+use crate::machine::ops::dispatch::call_op;
+use crate::score::syntax::lexicon::{resolve_op, OpId};
 use crate::machine::ops::value::as_num;
 use crate::machine::ops::value::num_json;
 pub use crate::machine::ops::value::truthy;
@@ -133,37 +134,40 @@ fn eval_call_expr(
     scope: &Scope,
     rng: &mut Rng,
 ) -> Result<Value, String> {
-    if name == "存在" || name == "exists" {
-        let mut hit = false;
-        if let Some(a) = args.first() {
-            let v = match a {
-                CallArg::Expr(e) | CallArg::Named { value: e, .. } => {
-                    eval_expr_checked(cp, e, scope, rng)?
-                }
-            };
-            hit = !v.is_null();
+    match resolve_op(name) {
+        Some(OpId::Exists) => {
+            let mut hit = false;
+            if let Some(a) = args.first() {
+                let v = match a {
+                    CallArg::Expr(e) | CallArg::Named { value: e, .. } => {
+                        eval_expr_checked(cp, e, scope, rng)?
+                    }
+                };
+                hit = !v.is_null();
+            }
+            Ok(json!(hit))
         }
-        return Ok(json!(hit));
-    }
-    if name == "筛选" || name == "filter" {
-        return eval_filter_args(cp, args, scope, rng);
-    }
-    if name == "查找" || name == "find" {
-        return Ok(eval_filter_args(cp, args, scope, rng)?
+        Some(OpId::Filter) => eval_filter_args(cp, args, scope, rng),
+        Some(OpId::Find) => Ok(eval_filter_args(cp, args, scope, rng)?
             .as_array()
             .and_then(|a| a.first().cloned())
-            .unwrap_or(Value::Null));
-    }
-    let mut vals = Vec::with_capacity(args.len());
-    for a in args {
-        let v = match a {
-            CallArg::Expr(e) | CallArg::Named { value: e, .. } => {
-                eval_expr_checked(cp, e, scope, rng)?
+            .unwrap_or(Value::Null)),
+        _ => {
+            let mut vals = Vec::with_capacity(args.len());
+            for a in args {
+                let v = match a {
+                    CallArg::Expr(e) | CallArg::Named { value: e, .. } => {
+                        eval_expr_checked(cp, e, scope, rng)?
+                    }
+                };
+                vals.push(v);
             }
-        };
-        vals.push(v);
+            match resolve_op(name) {
+                Some(op) => Ok(call_op(op, &vals, rng)),
+                None => Ok(Value::Null),
+            }
+        }
     }
-    Ok(call_builtin(name, &vals, rng))
 }
 
 pub(crate) fn eval_filter_args(

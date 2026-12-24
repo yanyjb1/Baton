@@ -5,15 +5,14 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 use crate::machine::eval::path::read_path;
-use crate::machine::ops::builtin::call_builtin;
+use crate::machine::eval::expr::{eval_expr_checked, parse_expr};
 use crate::machine::ops::value::value_to_display;
 use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::schema::SourceExpr;
 use crate::score::syntax::brace;
-use crate::score::syntax::expr::split_args;
 pub use crate::machine::eval::path::Scope;
 
-// Evaluate a `函数(参数, ...)` call as a pure query or builtin operator; returns None when not a call.
+// Evaluate a `函数(参数, ...)` call through the shared expression evaluator; None when not a call.
 pub fn eval_call(cp: &Checkpoint, text: &str, scope: &Scope) -> Option<Value> {
     let open = text.find('(')?;
     if !text.ends_with(')') {
@@ -23,25 +22,9 @@ pub fn eval_call(cp: &Checkpoint, text: &str, scope: &Scope) -> Option<Value> {
     if func.is_empty() || func.chars().any(|c| c == '.' || c == '[') {
         return None;
     }
-    let inner = &text[open + 1..text.len() - 1];
-    let raw_args = split_args(inner);
-    if func == "筛选" || func == "filter" {
-        return Some(eval_filter(cp, &raw_args, scope));
-    }
-    if func == "查找" || func == "find" {
-        return Some(
-            eval_filter(cp, &raw_args, scope)
-                .as_array()
-                .and_then(|a| a.first().cloned())
-                .unwrap_or(Value::Null),
-        );
-    }
-    let args: Vec<Value> = raw_args
-        .iter()
-        .map(|a| resolve_value(cp, &Value::String(a.trim().to_string()), scope))
-        .collect();
+    let ast = parse_expr(text).ok()?;
     let mut rng = cp.rng.clone();
-    Some(call_builtin(func, &args, &mut rng))
+    eval_expr_checked(cp, &ast, scope, &mut rng).ok()
 }
 
 // Resolve a literal that may be a function call, path/local reference, array, or object.
@@ -173,18 +156,6 @@ pub fn apply_filter(
     )
 }
 
-// Parse `筛选(base, k = v, ...)` string args into resolved conditions, then filter.
-fn eval_filter(cp: &Checkpoint, raw_args: &[&str], scope: &Scope) -> Value {
-    let base_name = raw_args.first().map(|s| s.trim()).unwrap_or("");
-    let mut conds: BTreeMap<String, Value> = BTreeMap::new();
-    for pair in raw_args.iter().skip(1) {
-        if let Some((k, v)) = pair.split_once('=') {
-            let parsed = crate::score::syntax::expr::parse_literal(v.trim());
-            conds.insert(k.trim().to_string(), resolve_value(cp, &parsed, scope));
-        }
-    }
-    apply_filter(cp, base_name, &conds, scope, true)
-}
 
 // Expand a source expression into a list of items for `遍历` / `唤醒` / `探针`.
 pub fn resolve_source(cp: &Checkpoint, src: &SourceExpr, scope: &Scope) -> Vec<Value> {

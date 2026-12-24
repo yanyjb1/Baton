@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::score::syntax::expr::{BinOp, CallArg, Expr, UnaryOp};
-use crate::score::syntax::lexicon as keyword;
+use crate::score::syntax::lexicon::{self as keyword, OpId};
 use crate::score::schema::SourceExpr;
 
 use super::edit_distance::closest_match;
@@ -140,7 +140,7 @@ pub(super) fn infer_expr(
                     }
                 })
                 .collect();
-            check_builtin_call(name, args, &arg_tys, env, locals, loc, report, errors)
+            check_builtin_call(name, keyword::resolve_op(name), args, &arg_tys, env, locals, loc, report, errors)
         }
     }
 }
@@ -172,6 +172,7 @@ fn is_literal_zero(expr: &Expr) -> bool {
 
 fn check_builtin_call(
     name: &str,
+    op: Option<OpId>,
     raw_args: &[CallArg],
     arg_tys: &[Ty],
     env: &TypeEnv,
@@ -198,12 +199,12 @@ fn check_builtin_call(
         }
     };
 
-    match name {
-        "存在" | "exists" => {
+    match op {
+        Some(OpId::Exists) => {
             arity_err(1, Some(1), errors);
             Ty::Bool
         }
-        "筛选" | "filter" => {
+        Some(OpId::Filter) => {
             arity_err(1, None, errors);
             let elem = match raw_args.first() {
                 Some(CallArg::Expr(Expr::Path(p))) => {
@@ -221,7 +222,7 @@ fn check_builtin_call(
             };
             Ty::List(Box::new(elem))
         }
-        "查找" | "find" => {
+        Some(OpId::Find) => {
             arity_err(1, None, errors);
             let elem = match raw_args.first() {
                 Some(CallArg::Expr(Expr::Path(p))) => {
@@ -239,26 +240,26 @@ fn check_builtin_call(
             };
             Ty::nullable(elem)
         }
-        "缺省" | "default" => {
+        Some(OpId::Default) => {
             arity_err(2, Some(2), errors);
             match (arg_tys.first(), arg_tys.get(1)) {
                 (Some(a), Some(b)) => Ty::join(a.non_null(), b.clone()),
                 _ => Ty::Unknown,
             }
         }
-        "转整数" | "to_int" => {
+        Some(OpId::ToInt) => {
             arity_err(1, Some(1), errors);
             Ty::nullable(Ty::Int)
         }
-        "转小数" | "to_float" => {
+        Some(OpId::ToFloat) => {
             arity_err(1, Some(1), errors);
             Ty::nullable(Ty::Float)
         }
-        "转布尔" | "to_bool" => {
+        Some(OpId::ToBool) => {
             arity_err(1, Some(1), errors);
             Ty::nullable(Ty::Bool)
         }
-        "限制范围" | "clamp" => {
+        Some(OpId::Clamp) => {
             arity_err(3, Some(3), errors);
             if report {
                 for (idx, t) in arg_tys.iter().enumerate() {
@@ -272,7 +273,7 @@ fn check_builtin_call(
             }
             Ty::Float
         }
-        "最大" | "max" | "最小" | "min" => {
+        Some(OpId::Max | OpId::Min) => {
             arity_err(1, None, errors);
             if report {
                 for (idx, t) in arg_tys.iter().enumerate() {
@@ -286,7 +287,7 @@ fn check_builtin_call(
             }
             Ty::Float
         }
-        "取整" | "floor" => {
+        Some(OpId::Floor) => {
             arity_err(1, Some(1), errors);
             if report {
                 if let Some(t) = arg_tys.first() {
@@ -295,7 +296,7 @@ fn check_builtin_call(
             }
             Ty::Int
         }
-        "概率" | "chance" => {
+        Some(OpId::Chance) => {
             arity_err(1, Some(1), errors);
             if report {
                 if let Some(t) = arg_tys.first() {
@@ -304,33 +305,33 @@ fn check_builtin_call(
             }
             Ty::Bool
         }
-        "随机小数" | "rand_float" => {
+        Some(OpId::RandFloat) => {
             arity_err(2, Some(2), errors);
             Ty::Float
         }
-        "随机整数" | "rand_int" => {
+        Some(OpId::RandInt) => {
             arity_err(2, Some(2), errors);
             Ty::Int
         }
-        "选一个" | "choose" | "pick" => {
+        Some(OpId::Choose) => {
             arity_err(1, Some(1), errors);
             match arg_tys.first() {
                 Some(Ty::List(e)) => Ty::nullable(*e.clone()),
                 _ => Ty::Unknown,
             }
         }
-        "洗牌" | "shuffle" => {
+        Some(OpId::Shuffle) => {
             arity_err(1, Some(1), errors);
             arg_tys
                 .first()
                 .cloned()
                 .unwrap_or(Ty::List(Box::new(Ty::Unknown)))
         }
-        "计数" | "count" => {
+        Some(OpId::Count) => {
             arity_err(1, Some(1), errors);
             Ty::Int
         }
-        "取前" | "take" => {
+        Some(OpId::Take) => {
             arity_err(2, Some(2), errors);
             if report {
                 if let Some(t) = arg_tys.get(1) {
@@ -342,25 +343,25 @@ fn check_builtin_call(
                 .cloned()
                 .unwrap_or(Ty::List(Box::new(Ty::Unknown)))
         }
-        "排序" | "sort" => {
+        Some(OpId::Sort) => {
             arity_err(1, Some(3), errors);
             arg_tys
                 .first()
                 .cloned()
                 .unwrap_or(Ty::List(Box::new(Ty::Unknown)))
         }
-        "包含" | "contains" => {
+        Some(OpId::Contains) => {
             arity_err(2, Some(2), errors);
             Ty::Bool
         }
-        "差集" | "difference" => {
+        Some(OpId::Difference) => {
             arity_err(2, None, errors);
             arg_tys
                 .first()
                 .cloned()
                 .unwrap_or(Ty::List(Box::new(Ty::Unknown)))
         }
-        "按比例分配" | "allocate" => {
+        Some(OpId::Allocate) => {
             arity_err(2, Some(3), errors);
             let elem = match arg_tys.get(1) {
                 Some(Ty::Record(fields)) if !fields.is_empty() => {
@@ -378,40 +379,40 @@ fn check_builtin_call(
             };
             Ty::List(Box::new(elem))
         }
-        "拼接" | "concat" | "join" => {
+        Some(OpId::Concat) => {
             arity_err(1, None, errors);
             Ty::Str
         }
-        "反向" | "reverse" | "双向" | "mutual" => {
+        Some(OpId::Reverse | OpId::Mutual) => {
             arity_err(2, Some(2), errors);
             Ty::List(Box::new(Ty::Str))
         }
-        "共同连接" | "common" | "几步可达" | "reachable" => {
+        Some(OpId::Common | OpId::Reachable) => {
             arity_err(3, Some(3), errors);
             Ty::List(Box::new(Ty::Str))
         }
-        "连出数" | "out_degree" | "连入数" | "in_degree" => {
+        Some(OpId::OutDegree | OpId::InDegree) => {
             arity_err(2, Some(2), errors);
             Ty::Int
         }
-        "最短距离" | "distance" => {
+        Some(OpId::Distance) => {
             arity_err(3, Some(3), errors);
             Ty::Int
         }
-        "变双向" | "symmetrize" | "反转" | "transpose" => {
+        Some(OpId::Symmetrize | OpId::Transpose) => {
             arity_err(1, Some(1), errors);
             Ty::Graph
         }
-        "合并关系" | "merge" | "共同关系" | "intersect" | "减去关系" | "subtract" => {
+        Some(OpId::Merge | OpId::Intersect | OpId::Subtract) => {
             arity_err(2, Some(2), errors);
             Ty::Graph
         }
-        "随机重连" | "rewire" | "按概率连边" | "connect_by_prob" => {
+        Some(OpId::Rewire | OpId::ConnectByProb) => {
             arity_err(3, Some(3), errors);
             Ty::Graph
         }
-        other => {
-            if let Some(params) = env.func_params.get(other) {
+        None => {
+            if let Some(params) = env.func_params.get(name) {
                 arity_err(params.len(), Some(params.len()), errors);
                 return Ty::Unknown;
             }
@@ -425,10 +426,10 @@ fn check_builtin_call(
                     candidates.push(k.zh);
                     candidates.extend(k.en.split('|'));
                 }
-                let hint = closest_match(other, &candidates)
+                let hint = closest_match(name, &candidates)
                     .map(|s| format!("（你是不是想写 `{s}`？）"))
                     .unwrap_or_default();
-                errors.push(format!("{loc}: 未知函数 `{other}`{hint}"));
+                errors.push(format!("{loc}: 未知函数 `{name}`{hint}"));
             }
             Ty::Unknown
         }

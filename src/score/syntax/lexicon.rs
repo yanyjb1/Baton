@@ -19,13 +19,60 @@ impl Style {
     }
 }
 
-// One registered keyword. `aliases` are extra accepted spellings for parsing (kept verbatim, never rewritten).
+// One registered keyword: its three style spellings, a one-line description, and flags. `op` links
+// built-in operators to their `OpId`; non-operator keywords leave it `None`.
 pub struct Keyword {
     pub zh: &'static str,
     pub en: &'static str,
     pub score: &'static str,
     pub desc: &'static str,
     pub rng: bool,
+    pub op: Option<OpId>,
+}
+
+// Stable identity for every built-in operator, shared by the lexicon, type checker, and runtime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpId {
+    // Pure operators (`OPERATORS`).
+    Clamp,
+    Max,
+    Min,
+    Chance,
+    RandFloat,
+    RandInt,
+    Choose,
+    Shuffle,
+    Count,
+    Take,
+    Sort,
+    Contains,
+    Difference,
+    Floor,
+    Allocate,
+    Concat,
+    Default,
+    ToInt,
+    ToFloat,
+    ToBool,
+    // Relation-graph operators (`GRAPH_OPS`).
+    Reverse,
+    Mutual,
+    Common,
+    Reachable,
+    OutDegree,
+    InDegree,
+    Distance,
+    Symmetrize,
+    Transpose,
+    Merge,
+    Intersect,
+    Subtract,
+    Rewire,
+    ConnectByProb,
+    // Query functions (`QUERY_FUNCS`), evaluated with checkpoint access in the expression layer.
+    Filter,
+    Find,
+    Exists,
 }
 
 impl Keyword {
@@ -37,9 +84,11 @@ impl Keyword {
         }
     }
 
-    // True when `key` equals any of the three spellings.
+    // True when `key` equals 中文, or any `|`-separated alias of the English / Score spellings.
     pub fn matches(&self, key: &str) -> bool {
-        key == self.zh || key == self.en || key == self.score
+        key == self.zh
+            || self.en.split('|').any(|a| a == key)
+            || self.score.split('|').any(|a| a == key)
     }
 }
 
@@ -60,14 +109,33 @@ const fn kw(
         score,
         desc,
         rng: false,
+        op: None,
     }
 }
 
-const fn rng_kw(
+const fn op_kw(
     zh: &'static str,
     en: &'static str,
     score: &'static str,
     desc: &'static str,
+    op: OpId,
+) -> Keyword {
+    Keyword {
+        zh,
+        en,
+        score,
+        desc,
+        rng: false,
+        op: Some(op),
+    }
+}
+
+const fn rng_op_kw(
+    zh: &'static str,
+    en: &'static str,
+    score: &'static str,
+    desc: &'static str,
+    op: OpId,
 ) -> Keyword {
     Keyword {
         zh,
@@ -75,6 +143,7 @@ const fn rng_kw(
         score,
         desc,
         rng: true,
+        op: Some(op),
     }
 }
 
@@ -152,76 +221,51 @@ pub const FIELD_KEYS: &[Keyword] = &[
 
 // Built-in pure operators callable via `设.调用` or inline `函数(...)`.
 pub const OPERATORS: &[Keyword] = &[
-    kw("限制范围", "clamp", "clamp", "把数值夹到区间"),
-    kw("最大", "max", "max", "取多个数字中的最大值"),
-    kw("最小", "min", "min", "取多个数字中的最小值"),
-    rng_kw("概率", "chance", "chance", "按概率返回真假"),
-    rng_kw("随机小数", "rand_float", "rand_float", "区间内随机小数"),
-    rng_kw("随机整数", "rand_int", "rand_int", "区间内随机整数"),
-    rng_kw("选一个", "choose|pick", "choose|pick", "从列表随机取一个"),
-    rng_kw("洗牌", "shuffle", "shuffle", "随机打乱列表"),
-    kw("计数", "count", "count", "列表/映射长度"),
-    kw("取前", "take", "take", "取前 n 个元素"),
-    kw("排序", "sort", "sort", "按字段排序"),
-    kw("包含", "contains", "contains", "列表是否包含某值"),
-    kw("差集", "difference", "difference", "列表差集"),
-    kw("取整", "floor", "floor", "向下取整"),
-    rng_kw("按比例分配", "allocate", "allocate", "按权重随机分配名额"),
-    kw("拼接", "concat|join", "concat|join", "拼接为字符串"),
-    kw("缺省", "default", "default", "值为 null 时回退到缺省值"),
-    kw(
-        "转整数",
-        "to_int",
-        "to_int",
-        "显式解析为整数，失败返回 null",
-    ),
-    kw(
-        "转小数",
-        "to_float",
-        "to_float",
-        "显式解析为小数，失败返回 null",
-    ),
-    kw(
-        "转布尔",
-        "to_bool",
-        "to_bool",
-        "显式解析为布尔，失败返回 null",
-    ),
+    op_kw("限制范围", "clamp", "clamp", "把数值夹到区间", OpId::Clamp),
+    op_kw("最大", "max", "max", "取多个数字中的最大值", OpId::Max),
+    op_kw("最小", "min", "min", "取多个数字中的最小值", OpId::Min),
+    rng_op_kw("概率", "chance", "chance", "按概率返回真假", OpId::Chance),
+    rng_op_kw("随机小数", "rand_float", "rand_float", "区间内随机小数", OpId::RandFloat),
+    rng_op_kw("随机整数", "rand_int", "rand_int", "区间内随机整数", OpId::RandInt),
+    rng_op_kw("选一个", "choose|pick", "choose|pick", "从列表随机取一个", OpId::Choose),
+    rng_op_kw("洗牌", "shuffle", "shuffle", "随机打乱列表", OpId::Shuffle),
+    op_kw("计数", "count", "count", "列表/映射长度", OpId::Count),
+    op_kw("取前", "take", "take", "取前 n 个元素", OpId::Take),
+    op_kw("排序", "sort", "sort", "按字段排序", OpId::Sort),
+    op_kw("包含", "contains", "contains", "列表是否包含某值", OpId::Contains),
+    op_kw("差集", "difference", "difference", "列表差集", OpId::Difference),
+    op_kw("取整", "floor", "floor", "向下取整", OpId::Floor),
+    rng_op_kw("按比例分配", "allocate", "allocate", "按权重随机分配名额", OpId::Allocate),
+    op_kw("拼接", "concat|join", "concat|join", "拼接为字符串", OpId::Concat),
+    op_kw("缺省", "default", "default", "值为 null 时回退到缺省值", OpId::Default),
+    op_kw("转整数", "to_int", "to_int", "显式解析为整数，失败返回 null", OpId::ToInt),
+    op_kw("转小数", "to_float", "to_float", "显式解析为小数，失败返回 null", OpId::ToFloat),
+    op_kw("转布尔", "to_bool", "to_bool", "显式解析为布尔，失败返回 null", OpId::ToBool),
 ];
 
 // Relationship-graph operators.
 pub const GRAPH_OPS: &[Keyword] = &[
-    kw("反向", "reverse", "reverse", "指向某节点的节点集合"),
-    kw("双向", "mutual", "mutual", "互相指向的节点"),
-    kw("共同连接", "common", "common", "共同的目标节点"),
-    kw("几步可达", "reachable", "reachable", "k 步内可达的节点"),
-    kw("连出数", "out_degree", "out_degree", "出度"),
-    kw("连入数", "in_degree", "in_degree", "入度"),
-    kw(
-        "最短距离",
-        "distance",
-        "distance",
-        "有向最短距离，-1 表示不可达",
-    ),
-    kw("变双向", "symmetrize", "symmetrize", "使边双向"),
-    kw("反转", "transpose", "transpose", "反转边方向"),
-    kw("合并关系", "merge", "merge", "两图并集"),
-    kw("共同关系", "intersect", "intersect", "两图交集"),
-    kw("减去关系", "subtract", "subtract", "两图差集"),
-    rng_kw("随机重连", "rewire", "rewire", "按概率把边改接到候选节点"),
-    rng_kw(
-        "按概率连边",
-        "connect_by_prob",
-        "connect_by_prob",
-        "按概率在两集合间连边",
-    ),
+    op_kw("反向", "reverse", "reverse", "指向某节点的节点集合", OpId::Reverse),
+    op_kw("双向", "mutual", "mutual", "互相指向的节点", OpId::Mutual),
+    op_kw("共同连接", "common", "common", "共同的目标节点", OpId::Common),
+    op_kw("几步可达", "reachable", "reachable", "k 步内可达的节点", OpId::Reachable),
+    op_kw("连出数", "out_degree", "out_degree", "出度", OpId::OutDegree),
+    op_kw("连入数", "in_degree", "in_degree", "入度", OpId::InDegree),
+    op_kw("最短距离", "distance", "distance", "有向最短距离，-1 表示不可达", OpId::Distance),
+    op_kw("变双向", "symmetrize", "symmetrize", "使边双向", OpId::Symmetrize),
+    op_kw("反转", "transpose", "transpose", "反转边方向", OpId::Transpose),
+    op_kw("合并关系", "merge", "merge", "两图并集", OpId::Merge),
+    op_kw("共同关系", "intersect", "intersect", "两图交集", OpId::Intersect),
+    op_kw("减去关系", "subtract", "subtract", "两图差集", OpId::Subtract),
+    rng_op_kw("随机重连", "rewire", "rewire", "按概率把边改接到候选节点", OpId::Rewire),
+    rng_op_kw("按概率连边", "connect_by_prob", "connect_by_prob", "按概率在两集合间连边", OpId::ConnectByProb),
 ];
 
 // Query functions available inside expressions.
 pub const QUERY_FUNCS: &[Keyword] = &[
-    kw("筛选", "filter", "filter", "按条件筛选命名空间条目"),
-    kw("查找", "find", "find", "筛选后取第一个"),
-    kw("存在", "exists", "exists", "值是否存在（非空）"),
+    op_kw("筛选", "filter", "filter", "按条件筛选命名空间条目", OpId::Filter),
+    op_kw("查找", "find", "find", "筛选后取第一个", OpId::Find),
+    op_kw("存在", "exists", "exists", "值是否存在（非空）", OpId::Exists),
 ];
 
 // Template block tags (closing forms reuse the same word with a leading `/`).
@@ -335,6 +379,7 @@ pub fn inner_keys() -> Vec<Keyword> {
             score: k.score,
             desc: k.desc,
             rng: k.rng,
+            op: k.op,
         })
         .collect()
 }
@@ -344,4 +389,14 @@ pub fn is_rng_op(name: &str) -> bool {
         .iter()
         .chain(GRAPH_OPS.iter())
         .any(|k| k.rng && k.matches(name))
+}
+
+// Resolve a spelled operator name (any style alias) to its stable `OpId`.
+pub fn resolve_op(name: &str) -> Option<OpId> {
+    OPERATORS
+        .iter()
+        .chain(GRAPH_OPS.iter())
+        .chain(QUERY_FUNCS.iter())
+        .find(|k| k.matches(name))
+        .and_then(|k| k.op)
 }

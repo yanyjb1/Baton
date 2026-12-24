@@ -137,18 +137,10 @@ pub fn write_segs(cp: &mut Checkpoint, segs: &[String], value: Value, scope: &mu
             }
         }
         "回合" | "round" | "bar" | "phase" => {
-            let mut root = Value::Object(cp.round_vars.clone().into_iter().collect());
-            set_nested(&mut root, &segs[1..], value);
-            if let Value::Object(map) = root {
-                cp.round_vars = map.into_iter().collect();
-            }
+            write_into_map(&mut cp.round_vars, &segs[1..], value);
         }
         "物" | "props" | "object" => {
-            let mut root = Value::Object(cp.objects.clone().into_iter().collect());
-            set_nested(&mut root, &segs[1..], value);
-            if let Value::Object(map) = root {
-                cp.objects = map.into_iter().collect();
-            }
+            write_into_map(&mut cp.objects, &segs[1..], value);
         }
         "关系" | "chord" | "relation" => {
             if segs.len() >= 2 {
@@ -172,6 +164,21 @@ pub fn write_segs(cp: &mut Checkpoint, segs: &[String], value: Value, scope: &mu
                 scope.insert(other.to_string(), value);
             } else if let Some(existing) = scope.get_mut(other) {
                 set_nested(existing, &segs[1..], value);
+            }
+        }
+    }
+}
+
+// Write `value` under `segs` inside a namespace map in place, without cloning the whole table.
+fn write_into_map(map: &mut BTreeMap<String, Value>, segs: &[String], value: Value) {
+    match segs.split_first() {
+        Some((k, tail)) => {
+            let slot = map.entry(k.clone()).or_insert(Value::Null);
+            set_nested(slot, tail, value);
+        }
+        None => {
+            if let Value::Object(obj) = value {
+                *map = obj.into_iter().collect();
             }
         }
     }

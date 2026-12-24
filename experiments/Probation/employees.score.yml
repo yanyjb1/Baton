@@ -1,5 +1,6 @@
 # 职场试用期 7 天版：8 名员工差异化档案（源自 MyPi/experiments/probation/employees.csv 与 catalog.py）
 
+# === I. PRELUDE ===
 物:
   员工顺序: [陈明远, 沈明萱, 周子轩, 许子晴, 林致远, 唐致宁, 陆景行, 顾景舒]
   员工档案:

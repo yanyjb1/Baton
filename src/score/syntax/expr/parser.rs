@@ -1,9 +1,26 @@
 // Recursive-descent parser turning a token stream into an `Expr`, plus the top-level `parse_expr` entry.
+// The entry is memoized: every caller (static check and runtime both) shares one parsed tree per
+// distinct expression string, so a given expression is parsed once and reused, never re-tokenized per round.
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use super::ast::{BinOp, CallArg, Expr, UnaryOp};
 use super::lexer::{tokenize, Tok};
 
+thread_local! {
+    static EXPR_CACHE: RefCell<HashMap<String, Expr>> = RefCell::new(HashMap::new());
+}
+
 pub fn parse_expr(input: &str) -> Result<Expr, String> {
+    if let Some(hit) = EXPR_CACHE.with(|c| c.borrow().get(input).cloned()) {
+        return Ok(hit);
+    }
+    let expr = parse_expr_uncached(input)?;
+    EXPR_CACHE.with(|c| c.borrow_mut().insert(input.to_string(), expr.clone()));
+    Ok(expr)
+}
+
+fn parse_expr_uncached(input: &str) -> Result<Expr, String> {
     let toks = tokenize(input)?;
     if toks.is_empty() {
         return Err("算式不能为空".to_string());

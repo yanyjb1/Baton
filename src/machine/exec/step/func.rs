@@ -8,7 +8,7 @@ use crate::machine::eval::path::{read_path, Scope};
 use crate::machine::eval::source::{resolve_source, resolve_value};
 use crate::machine::exec::step::cond::eval_cond;
 use crate::machine::exec::step::mutate::{exec_mut_step, RelationDelta};
-use crate::machine::ops::builtin::call_builtin;
+use crate::machine::ops::dispatch::call_op;
 use crate::machine::ops::value::{as_num, num_json};
 use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::schema::Score;
@@ -150,46 +150,53 @@ fn eval_expr_mut_score(
             Ok(Value::Array(out))
         }
         Expr::Call { name, args } => {
-            if name == "存在" || name == "exists" {
-                let mut hit = false;
-                if let Some(a) = args.first() {
-                    let e = match a {
-                        CallArg::Expr(e) | CallArg::Named { value: e, .. } => e,
-                    };
-                    let v = eval_expr_mut_score(score, cp, e, scope, rel_log)?;
-                    hit = !v.is_null();
+            match crate::score::syntax::lexicon::resolve_op(name) {
+                Some(crate::score::syntax::lexicon::OpId::Exists) => {
+                    let mut hit = false;
+                    if let Some(a) = args.first() {
+                        let e = match a {
+                            CallArg::Expr(e) | CallArg::Named { value: e, .. } => e,
+                        };
+                        let v = eval_expr_mut_score(score, cp, e, scope, rel_log)?;
+                        hit = !v.is_null();
+                    }
+                    Ok(json!(hit))
                 }
-                return Ok(json!(hit));
+                Some(crate::score::syntax::lexicon::OpId::Filter) => {
+                    let mut rng = cp.rng.clone();
+                    let val = eval_filter_args(cp, args, scope, &mut rng)?;
+                    cp.rng = rng;
+                    Ok(val)
+                }
+                Some(crate::score::syntax::lexicon::OpId::Find) => {
+                    let mut rng = cp.rng.clone();
+                    let val = eval_filter_args(cp, args, scope, &mut rng)?
+                        .as_array()
+                        .and_then(|a| a.first().cloned())
+                        .unwrap_or(Value::Null);
+                    cp.rng = rng;
+                    Ok(val)
+                }
+                _ => {
+                    let mut vals = Vec::with_capacity(args.len());
+                    for a in args {
+                        let e = match a {
+                            CallArg::Expr(e) | CallArg::Named { value: e, .. } => e,
+                        };
+                        vals.push(eval_expr_mut_score(score, cp, e, scope, rel_log)?);
+                    }
+                    if score.funcs.contains_key(name) {
+                        return exec_func_call(score, cp, name, &vals, rel_log);
+                    }
+                    let mut rng = cp.rng.clone();
+                    let val = match crate::score::syntax::lexicon::resolve_op(name) {
+                        Some(op) => call_op(op, &vals, &mut rng),
+                        None => Value::Null,
+                    };
+                    cp.rng = rng;
+                    Ok(val)
+                }
             }
-            if name == "筛选" || name == "filter" {
-                let mut rng = cp.rng.clone();
-                let val = eval_filter_args(cp, args, scope, &mut rng)?;
-                cp.rng = rng;
-                return Ok(val);
-            }
-            if name == "查找" || name == "find" {
-                let mut rng = cp.rng.clone();
-                let val = eval_filter_args(cp, args, scope, &mut rng)?
-                    .as_array()
-                    .and_then(|a| a.first().cloned())
-                    .unwrap_or(Value::Null);
-                cp.rng = rng;
-                return Ok(val);
-            }
-            let mut vals = Vec::with_capacity(args.len());
-            for a in args {
-                let e = match a {
-                    CallArg::Expr(e) | CallArg::Named { value: e, .. } => e,
-                };
-                vals.push(eval_expr_mut_score(score, cp, e, scope, rel_log)?);
-            }
-            if score.funcs.contains_key(name) {
-                return exec_func_call(score, cp, name, &vals, rel_log);
-            }
-            let mut rng = cp.rng.clone();
-            let val = call_builtin(name, &vals, &mut rng);
-            cp.rng = rng;
-            Ok(val)
         }
         Expr::Unary { op, rhs } => {
             let v = eval_expr_mut_score(score, cp, rhs, scope, rel_log)?;

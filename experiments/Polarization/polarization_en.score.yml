@@ -4,6 +4,8 @@
 # DSL accepts Chinese (canonical), plain-English, and orchestral keyword sets interchangeably; this file mixes them.
 
 # === I. PRELUDE (static data) ===
+
+# === I. PRELUDE ===
 role:
   username: ""
   stance: 0
@@ -46,6 +48,8 @@ props:
   first_names: [maya, daniel, sofia, james, priya, carlos, emma, noah, aisha, liam, grace, omar, nina, ethan, lucia, samuel, chloe, arjun, hannah, marcus, elena, kai, zoe, ivan, leila, hugo, mei, andre, tara, victor, rosa, shawn, anya, ravi, julia, milo, fatima, owen, sara, diego]
   last_names: [ortiz, chen, kim, patel, brooks, nakamura, silva, haddad, murphy, okafor, novak, reyes, singh, ward, costa, hughes, ali, flores, bianchi, park, fischer, gomez, khan, larsen, adeyemi, wright, sato, moreau, rossi, mensah, tran, wolf, diaz, cohen, ito, olsen, abara, price, yilmaz, grant]
 
+
+# === II. CADENZA ===
 # === II. CADENZA (templates) ===
 sheet:
   opening:
@@ -123,8 +127,11 @@ sheet:
       {{cue.publish}}
       {{cue.comment}}
       {{cue.reply}}
+      {{cue.like}}
+      {{cue.dislike}}
       {{cue.dm}}
       {{cue.unfollow}}
+      {{cue.block}}
 
 # === III. CUES (actions) ===
 cue:
@@ -436,8 +443,11 @@ phrase:
           - 唤醒:
               对象: { 筛选: roles, 条件: { expanding: true } }
               模板: expand_board
+              结算顺序: [publish, comment, reply, like, dislike, dm, unfollow, block]
               发完清空: ["role.notices", "role.dms"]
 
+
+# === III. MOVEMENT ===
 # === V. MOVEMENT (outline) ===
 movement:
   - 调用: init_setup
