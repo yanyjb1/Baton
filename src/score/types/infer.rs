@@ -108,7 +108,7 @@ pub(super) fn infer_expr(
                     }
                     Ty::Bool
                 }
-                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Pow => {
                     if report {
                         if matches!(op, BinOp::Div | BinOp::Mod) && is_literal_zero(rhs) {
                             errors.push(format!("{loc}: 除数不能为字面量 `0`"));
@@ -120,7 +120,7 @@ pub(super) fn infer_expr(
                         Ty::Int
                     } else if matches!(lt, Ty::Float)
                         || matches!(rt, Ty::Float)
-                        || matches!(op, BinOp::Div)
+                        || matches!(op, BinOp::Div | BinOp::Pow)
                     {
                         Ty::Float
                     } else if matches!(lt, Ty::Int) && matches!(rt, Ty::Int) {

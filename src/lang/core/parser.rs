@@ -8,9 +8,19 @@ pub enum Expr {
     Str(String),
     Path(String),
     List(Vec<Expr>),
-    Call { name: String, args: Vec<CallArg> },
-    Unary { op: UnaryOp, rhs: Box<Expr> },
-    Binary { op: BinOp, lhs: Box<Expr>, rhs: Box<Expr> },
+    Call {
+        name: String,
+        args: Vec<CallArg>,
+    },
+    Unary {
+        op: UnaryOp,
+        rhs: Box<Expr>,
+    },
+    Binary {
+        op: BinOp,
+        lhs: Box<Expr>,
+        rhs: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -42,6 +52,7 @@ pub enum BinOp {
     Mul,
     Div,
     Mod,
+    Pow,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +71,7 @@ enum Tok {
     Plus,
     Minus,
     Star,
+    Pow,
     Slash,
     Percent,
     And,
@@ -170,6 +182,10 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
                 out.push(Tok::Minus);
                 i += 1;
             }
+            ('*', Some('*')) => {
+                out.push(Tok::Pow);
+                i += 2;
+            }
             ('*', _) => {
                 out.push(Tok::Star);
                 i += 1;
@@ -274,7 +290,22 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
                         && (ch.is_whitespace()
                             || matches!(
                                 ch,
-                                '(' | ')' | ']' | ',' | '+' | '-' | '*' | '/' | '%' | '=' | '!' | '<' | '>' | '&' | '|' | '"' | '\''
+                                '(' | ')'
+                                    | ']'
+                                    | ','
+                                    | '+'
+                                    | '-'
+                                    | '*'
+                                    | '/'
+                                    | '%'
+                                    | '='
+                                    | '!'
+                                    | '<'
+                                    | '>'
+                                    | '&'
+                                    | '|'
+                                    | '"'
+                                    | '\''
                             ))
                     {
                         break;
@@ -294,7 +325,9 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
                         }
                         if chars.get(j) == Some(&'i')
                             && chars.get(j + 1) == Some(&'n')
-                            && chars.get(j + 2).is_none_or(|c| c.is_whitespace() || *c == '(')
+                            && chars
+                                .get(j + 2)
+                                .is_none_or(|c| c.is_whitespace() || *c == '(')
                         {
                             out.push(Tok::NotIn);
                             i = j + 2;
@@ -438,8 +471,22 @@ impl Parser {
                     rhs: Box::new(self.parse_unary()?),
                 })
             }
-            _ => self.parse_primary(),
+            _ => self.parse_pow(),
         }
+    }
+
+    fn parse_pow(&mut self) -> Result<Expr, String> {
+        let lhs = self.parse_primary()?;
+        if self.peek() == Some(&Tok::Pow) {
+            self.next();
+            let rhs = self.parse_unary()?;
+            return Ok(Expr::Binary {
+                op: BinOp::Pow,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            });
+        }
+        Ok(lhs)
     }
 
     fn parse_primary(&mut self) -> Result<Expr, String> {

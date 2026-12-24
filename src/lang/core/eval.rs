@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use serde_json::{json, Value};
 
 pub use crate::lang::core::parser::{parse_expr, BinOp, CallArg, Expr, UnaryOp};
-use crate::lang::operator::builtin::{call_builtin, num_json};
-use crate::state::rng::Rng;
-use crate::state::checkpoint::Checkpoint;
 use crate::lang::operator::builtin::as_num;
+use crate::lang::operator::builtin::{call_builtin, num_json};
+use crate::state::checkpoint::Checkpoint;
 use crate::state::paths::{read_path, Scope};
+use crate::state::rng::Rng;
 
 // Evaluate a read-only expression string (conditions, templates); RNG stays untouched.
 pub fn eval_expr_str(cp: &Checkpoint, input: &str, scope: &Scope) -> Value {
@@ -21,12 +21,6 @@ pub fn eval_expr_str_checked(cp: &Checkpoint, input: &str, scope: &Scope) -> Res
     eval_expr_checked(cp, &expr, scope, &mut rng)
 }
 
-// Evaluate an assignment expression string, advancing `cp.rng` when calling random operators.
-#[allow(dead_code)]
-pub fn eval_expr_str_mut(cp: &mut Checkpoint, input: &str, scope: &Scope) -> Value {
-    eval_expr_str_mut_checked(cp, input, scope).unwrap_or(Value::Null)
-}
-
 // Evaluate an assignment expression string, advancing `cp.rng` and surfacing runtime errors.
 pub fn eval_expr_str_mut_checked(
     cp: &mut Checkpoint,
@@ -38,11 +32,6 @@ pub fn eval_expr_str_mut_checked(
     let val = eval_expr_checked(cp, &expr, scope, &mut rng)?;
     cp.rng = rng;
     Ok(val)
-}
-
-#[allow(dead_code)]
-pub fn eval_expr(cp: &Checkpoint, expr: &Expr, scope: &Scope, rng: &mut Rng) -> Value {
-    eval_expr_checked(cp, expr, scope, rng).unwrap_or(Value::Null)
 }
 
 pub fn eval_expr_checked(
@@ -106,11 +95,13 @@ pub fn eval_expr_checked(
                         .is_some_and(|m| m.contains_key(lv.as_str().unwrap_or("")));
                 Ok(json!(if *op == BinOp::In { hit } else { !hit }))
             }
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod | BinOp::Pow => {
                 let lv = eval_expr_checked(cp, lhs, scope, rng)?;
                 let rv = eval_expr_checked(cp, rhs, scope, rng)?;
-                let la = as_num(&lv).ok_or_else(|| format!("算术运算左侧需要数字，实际为: {lv}"))?;
-                let rb = as_num(&rv).ok_or_else(|| format!("算术运算右侧需要数字，实际为: {rv}"))?;
+                let la =
+                    as_num(&lv).ok_or_else(|| format!("算术运算左侧需要数字，实际为: {lv}"))?;
+                let rb =
+                    as_num(&rv).ok_or_else(|| format!("算术运算右侧需要数字，实际为: {rv}"))?;
                 match op {
                     BinOp::Add => Ok(num_json(la + rb)),
                     BinOp::Sub => Ok(num_json(la - rb)),
@@ -128,6 +119,14 @@ pub fn eval_expr_checked(
                             Err("运行时错误: 取模除数为 0".to_string())
                         } else {
                             Ok(json!((la as i64).rem_euclid(b)))
+                        }
+                    }
+                    BinOp::Pow => {
+                        let v = la.powf(rb);
+                        if !v.is_finite() {
+                            Err("运行时错误: 幂运算结果不是有限数".to_string())
+                        } else {
+                            Ok(num_json(v))
                         }
                     }
                     _ => unreachable!(),
@@ -242,7 +241,9 @@ fn eval_filter_args(
             conds.insert(key.clone(), v);
         }
     }
-    Ok(crate::lang::source::apply_filter(cp, base_name, &conds, scope, true))
+    Ok(crate::lang::source::apply_filter(
+        cp, base_name, &conds, scope, true,
+    ))
 }
 
 fn compare_bin(op: BinOp, lv: &Value, rv: &Value) -> Result<bool, String> {
