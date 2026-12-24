@@ -146,7 +146,7 @@ pub fn emit_log(out: &mut impl Write, data: Value, state: &Checkpoint) -> Result
 // Write whatever the machine yielded next to `out`.
 pub fn emit_outcome(out: &mut impl Write, outcome: Outcome) -> Result<()> {
     match outcome {
-Outcome::Call(call) => emit_call(out, &call.verb, &call.state),
+        Outcome::Call(call) => emit_call(out, &call.verb, &call.state),
         Outcome::Log(data, state) => emit_log(out, data, &state),
     }
 }

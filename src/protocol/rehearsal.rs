@@ -101,7 +101,9 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
 
         match out.call {
             Some(call) => {
-                *calls.entry(call_verb_name(&call.verb).to_string()).or_default() += 1;
+                *calls
+                    .entry(call_verb_name(&call.verb).to_string())
+                    .or_default() += 1;
                 if opts.verbose {
                     println!("[call] {} round={}", call_verb_name(&call.verb), cp.round);
                 }

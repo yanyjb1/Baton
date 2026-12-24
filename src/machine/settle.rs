@@ -129,8 +129,10 @@ fn settle_action(
         &mut rel_log,
     )
     .map_err(|e| anyhow::anyhow!("动作 `{act_name}` 执行失败: {e}"))?;
-    for log in relation_logs(cp.round, rel_log) {
-        cp.pending_logs.push_back(log);
+    if cp.log_relations {
+        for log in relation_logs(cp.round, rel_log) {
+            cp.pending_logs.push_back(log);
+        }
     }
     Ok(())
 }

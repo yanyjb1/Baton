@@ -23,6 +23,9 @@ pub struct Checkpoint {
     pub pending_wake: Option<PendingWake>,
     #[serde(default)]
     pub pending_retry: Option<PendingRetry>,
+    // Opt-in: emit per-step relation-edge delta logs; off by default, a score sets 参数.log_relations=true.
+    #[serde(default)]
+    pub log_relations: bool,
     #[serde(default)]
     pub last_wake: BTreeMap<String, Vec<String>>,
     #[serde(default)]
@@ -115,6 +118,10 @@ pub fn init_checkpoint(
         relations,
         objects: score.objects.clone(),
         object_seq: BTreeMap::new(),
+        log_relations: params
+            .get("log_relations")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
         params,
         pending_wake: None,
         pending_retry: None,

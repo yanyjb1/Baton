@@ -83,17 +83,19 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     .map_err(|e| anyhow::anyhow!("{block_id}[{step_idx}]: {e}"))?;
                 cp.pc_stack[top_idx].locals = scope;
                 cp.pc_stack[top_idx].step_idx += 1;
-                let mut logs = relation_logs(cp.round, rel_log);
-                if !logs.is_empty() {
-                    let first = logs.remove(0);
-                    for extra in logs {
-                        cp.pending_logs.push_back(extra);
+                if cp.log_relations {
+                    let mut logs = relation_logs(cp.round, rel_log);
+                    if !logs.is_empty() {
+                        let first = logs.remove(0);
+                        for extra in logs {
+                            cp.pending_logs.push_back(extra);
+                        }
+                        // Surface the first relation now; the rest drain oldest-first on re-entry.
+                        return Ok(Output {
+                            call: None,
+                            emit: Some(first),
+                        });
                     }
-                    // Surface the first relation now; the rest drain oldest-first on re-entry.
-                    return Ok(Output {
-                        call: None,
-                        emit: Some(first),
-                    });
                 }
             }
             Step::如果(s) => {
@@ -146,16 +148,18 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     .map_err(|e| anyhow::anyhow!("{block_id}[{step_idx}]: {e}"))?;
                 cp.pc_stack[top_idx].step_idx += 1;
                 if called_func {
-                    let mut logs = relation_logs(cp.round, rel_log);
-                    if !logs.is_empty() {
-                        let first = logs.remove(0);
-                        for extra in logs {
-                            cp.pending_logs.push_back(extra);
+                    if cp.log_relations {
+                        let mut logs = relation_logs(cp.round, rel_log);
+                        if !logs.is_empty() {
+                            let first = logs.remove(0);
+                            for extra in logs {
+                                cp.pending_logs.push_back(extra);
+                            }
+                            return Ok(Output {
+                                call: None,
+                                emit: Some(first),
+                            });
                         }
-                        return Ok(Output {
-                            call: None,
-                            emit: Some(first),
-                        });
                     }
                 } else {
                     push_frame(cp, &format!("seg:{target}"), scope);
@@ -231,11 +235,14 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 }
                 let ask = render_template(&score.templates, cp, &p.话术, &scope);
                 let times = p.次数.max(1);
-                return Ok(call(cp, CallVerb::Probe {
-                    who,
-                    ask: vec![ask],
-                    times,
-                }));
+                return Ok(call(
+                    cp,
+                    CallVerb::Probe {
+                        who,
+                        ask: vec![ask],
+                        times,
+                    },
+                ));
             }
             Step::推进回合(spec) => {
                 // Capture carried-over fields before resetting round-scoped variables for the next round.

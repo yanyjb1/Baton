@@ -63,7 +63,10 @@ pub struct MissingItem {
 
 // The typed verb the machine suspends on: one variant per built-in call, args in Rust fields.
 pub enum CallVerb {
-    Say { to: String, text: String },
+    Say {
+        to: String,
+        text: String,
+    },
     Wake(BTreeMap<String, String>),
     Probe {
         who: Vec<String>,
@@ -71,7 +74,9 @@ pub enum CallVerb {
         times: usize,
     },
     NextRound,
-    Retry { role: String },
+    Retry {
+        role: String,
+    },
     Stop,
 }
 
@@ -87,7 +92,7 @@ pub struct Output {
     pub emit: Option<LogData>,
 }
 
-// Convert relation-edge deltas into typed relation log events.
+// Convert relation-edge deltas into typed relation log events (only called when a score opts in).
 pub fn relation_logs(round: usize, deltas: Vec<RelationDelta>) -> Vec<LogData> {
     deltas
         .into_iter()
