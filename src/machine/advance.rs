@@ -15,9 +15,7 @@ use crate::machine::exec::step::cond::{eval_cond, merged_locals};
 use crate::machine::exec::step::func::exec_func_call_step;
 use crate::machine::exec::step::mutate::exec_mut_step;
 use crate::machine::ops::value::as_num;
-use crate::machine::state::checkpoint::{
-    Checkpoint, Frame, LoopState, PendingRetry, PendingWake,
-};
+use crate::machine::state::checkpoint::{Checkpoint, Frame, LoopState, PendingRetry, PendingWake};
 use crate::score::schema::{Score, Step};
 use crate::score::syntax::brace;
 

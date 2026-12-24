@@ -60,7 +60,9 @@ pub fn log_to_json(data: &LogData) -> Value {
             actor,
             kind,
             slots,
-        } => json!({ "type": "action", "round": round, "actor": actor, "kind": kind, "slots": slots }),
+        } => {
+            json!({ "type": "action", "round": round, "actor": actor, "kind": kind, "slots": slots })
+        }
         LogData::Unmatched { round, items } => {
             json!({ "type": "unmatched", "round": round, "items": items })
         }
@@ -109,12 +111,7 @@ pub fn pump(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Result<O
 }
 
 // Encode one call frame, attaching the given state snapshot.
-pub fn emit_call(
-    out: &mut impl Write,
-    verb: &str,
-    args: Value,
-    state: &Checkpoint,
-) -> Result<()> {
+pub fn emit_call(out: &mut impl Write, verb: &str, args: Value, state: &Checkpoint) -> Result<()> {
     let frame = json!({ "call": verb, "args": args, "state": state });
     writeln!(out, "{frame}")?;
     out.flush()?;

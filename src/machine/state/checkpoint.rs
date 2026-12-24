@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, VecDeque};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::score::schema::Score;
 use crate::machine::ops::rng::Rng;
+use crate::score::schema::Score;
 
 // Full serializable runtime state handed to `orch` only at suspension points.
 #[derive(Debug, Clone, Serialize, Deserialize)]

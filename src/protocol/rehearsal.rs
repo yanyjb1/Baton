@@ -81,7 +81,14 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
 
         // Surface any buffered log before advancing, mirroring the real drive loop.
         if let Some(log) = drain(&mut cp) {
-            record_log(&log, &mut logs, &mut unmatched_count, &mut missing_required_count, &mut last_round_summaries, opts.verbose);
+            record_log(
+                &log,
+                &mut logs,
+                &mut unmatched_count,
+                &mut missing_required_count,
+                &mut last_round_summaries,
+                opts.verbose,
+            );
             continue;
         }
 
@@ -103,8 +110,22 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
                         if let Some(pending) = cp.pending_wake.take() {
                             let mut replies = BTreeMap::new();
                             for role in &pending.roles {
-                                let reply = take_script_reply(&script, &mut script_used, cp.round, role, "wake")
-                                    .unwrap_or_else(|| default_mock_reply(score, &pending.action_order, role, cp.round, &mut cp));
+                                let reply = take_script_reply(
+                                    &script,
+                                    &mut script_used,
+                                    cp.round,
+                                    role,
+                                    "wake",
+                                )
+                                .unwrap_or_else(|| {
+                                    default_mock_reply(
+                                        score,
+                                        &pending.action_order,
+                                        role,
+                                        cp.round,
+                                        &mut cp,
+                                    )
+                                });
                                 replies.insert(role.clone(), reply);
                             }
                             apply_wake_replies(score, &blocks, &mut cp, &pending, &replies)?;
@@ -113,8 +134,22 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
                     "retry" => {
                         if let Some(pending) = cp.pending_retry.take() {
                             let mut replies = BTreeMap::new();
-                            let reply = take_script_reply(&script, &mut script_used, cp.round, &pending.role, "retry")
-                                .unwrap_or_else(|| default_mock_reply(score, &pending.action_order, &pending.role, cp.round, &mut cp));
+                            let reply = take_script_reply(
+                                &script,
+                                &mut script_used,
+                                cp.round,
+                                &pending.role,
+                                "retry",
+                            )
+                            .unwrap_or_else(|| {
+                                default_mock_reply(
+                                    score,
+                                    &pending.action_order,
+                                    &pending.role,
+                                    cp.round,
+                                    &mut cp,
+                                )
+                            });
                             replies.insert(pending.role.clone(), reply);
                             apply_retry_reply(score, &blocks, &mut cp, &pending, &replies)?;
                         }
@@ -129,7 +164,14 @@ pub fn run_rehearsal(score: &Score, opts: &RehearsalOpts) -> Result<()> {
             }
             None => {
                 if let Some(log) = out.emit {
-                    record_log(&log, &mut logs, &mut unmatched_count, &mut missing_required_count, &mut last_round_summaries, opts.verbose);
+                    record_log(
+                        &log,
+                        &mut logs,
+                        &mut unmatched_count,
+                        &mut missing_required_count,
+                        &mut last_round_summaries,
+                        opts.verbose,
+                    );
                 }
             }
         }

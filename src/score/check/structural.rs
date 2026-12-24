@@ -2,11 +2,11 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
+use crate::score::check::types::{typecheck_score, TypeReport};
+use crate::score::schema::{Cond, Score, Step};
 use crate::score::syntax::brace::{self, Block};
 use crate::score::syntax::expr::{collect_expr_calls, parse_expr};
 use crate::score::syntax::lexicon as keyword;
-use crate::score::schema::{Cond, Score, Step};
-use crate::score::check::types::{typecheck_score, TypeReport};
 
 // Structural plus type validation in one pass, returning the type report for callers that print it.
 pub fn check_score_full(score: &Score) -> (Vec<String>, TypeReport) {
@@ -424,4 +424,3 @@ fn collect_calls(steps: &[Step]) -> Vec<String> {
     }
     out
 }
-

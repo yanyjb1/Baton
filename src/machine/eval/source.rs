@@ -4,13 +4,13 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use crate::machine::eval::path::read_path;
 use crate::machine::eval::expr::{eval_expr_checked, parse_expr};
+use crate::machine::eval::path::read_path;
+pub use crate::machine::eval::path::Scope;
 use crate::machine::ops::value::value_to_display;
 use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::schema::SourceExpr;
 use crate::score::syntax::brace;
-pub use crate::machine::eval::path::Scope;
 
 // Evaluate a `函数(参数, ...)` call through the shared expression evaluator; None when not a call.
 pub fn eval_call(cp: &Checkpoint, text: &str, scope: &Scope) -> Option<Value> {
@@ -155,7 +155,6 @@ pub fn apply_filter(
             .collect(),
     )
 }
-
 
 // Expand a source expression into a list of items for `遍历` / `唤醒` / `探针`.
 pub fn resolve_source(cp: &Checkpoint, src: &SourceExpr, scope: &Scope) -> Vec<Value> {

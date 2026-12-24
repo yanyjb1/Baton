@@ -3,8 +3,8 @@
 // layer (they need checkpoint access), so they are inert here.
 use serde_json::Value;
 
-use crate::machine::ops::{builtin, graph};
 use crate::machine::ops::rng::Rng;
+use crate::machine::ops::{builtin, graph};
 use crate::score::syntax::lexicon::OpId;
 
 pub fn call_op(op: OpId, args: &[Value], rng: &mut Rng) -> Value {

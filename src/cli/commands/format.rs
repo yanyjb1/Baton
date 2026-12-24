@@ -5,8 +5,8 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 
 use crate::cli::args::CliArgs;
-use crate::score::tools::format::format_score_yaml;
 use crate::score::tools::convert::convert_keywords;
+use crate::score::tools::format::format_score_yaml;
 
 pub fn run(args: &CliArgs) -> Result<ExitCode> {
     let text =

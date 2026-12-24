@@ -6,12 +6,12 @@ pub use crate::score::syntax::expr::{parse_expr, BinOp, CallArg, Expr, UnaryOp};
 
 use crate::machine::eval::path::{read_path, Scope};
 use crate::machine::ops::dispatch::call_op;
-use crate::score::syntax::lexicon::{resolve_op, OpId};
+use crate::machine::ops::rng::Rng;
 use crate::machine::ops::value::as_num;
 use crate::machine::ops::value::num_json;
 pub use crate::machine::ops::value::truthy;
 use crate::machine::state::checkpoint::Checkpoint;
-use crate::machine::ops::rng::Rng;
+use crate::score::syntax::lexicon::{resolve_op, OpId};
 
 // Evaluate a read-only expression string (conditions, templates); RNG stays untouched.
 pub fn eval_expr_str(cp: &Checkpoint, input: &str, scope: &Scope) -> Value {

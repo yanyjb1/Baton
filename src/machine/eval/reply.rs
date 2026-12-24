@@ -175,4 +175,3 @@ fn slotize(pattern: &str) -> String {
     }
     out
 }
-

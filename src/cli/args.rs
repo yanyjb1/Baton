@@ -104,7 +104,8 @@ pub fn parse(argv: &[String]) -> Result<CliArgs> {
             "--param" => {
                 let val = argv.get(i + 1).context("`--param` requires `k=v`")?;
                 let (k, v) = val.split_once('=').context("`--param` expects `k=v`")?;
-                args.params.insert(k.trim().to_string(), parse_param_val(v.trim()));
+                args.params
+                    .insert(k.trim().to_string(), parse_param_val(v.trim()));
                 i += 2;
             }
             "--script" => {

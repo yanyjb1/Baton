@@ -1,8 +1,8 @@
 // The global type environment assembled from a score's static sections, plus accumulation of writes from flows.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::score::syntax::slot::{parse_format_slots, SlotKind};
 use crate::score::schema::Score;
+use crate::score::syntax::slot::{parse_format_slots, SlotKind};
 
 use super::path::static_segs;
 use super::value::infer_json;

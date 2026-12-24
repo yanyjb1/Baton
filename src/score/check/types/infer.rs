@@ -1,9 +1,9 @@
 // Inferring `Ty` from expressions, and validating operator / builtin call signatures.
 use std::collections::BTreeMap;
 
+use crate::score::schema::SourceExpr;
 use crate::score::syntax::expr::{BinOp, CallArg, Expr, UnaryOp};
 use crate::score::syntax::lexicon::{self as keyword, OpId};
-use crate::score::schema::SourceExpr;
 
 use super::edit_distance::closest_match;
 use super::env::TypeEnv;
@@ -140,7 +140,17 @@ pub(super) fn infer_expr(
                     }
                 })
                 .collect();
-            check_builtin_call(name, keyword::resolve_op(name), args, &arg_tys, env, locals, loc, report, errors)
+            check_builtin_call(
+                name,
+                keyword::resolve_op(name),
+                args,
+                &arg_tys,
+                env,
+                locals,
+                loc,
+                report,
+                errors,
+            )
         }
     }
 }

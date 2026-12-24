@@ -57,4 +57,3 @@ pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Sco
     let segs = segments(cp, path, scope);
     write_segs(cp, &segs, value, scope);
 }
-
