@@ -1,113 +1,38 @@
 # 职场试用期 7 天版主总谱（基础版）
-# 模块拆分：employees / texts_week7（档案与文案）、energy（精力系统）、economy（经济系统）、skills（技能系统）、work（派故障与互助结算）。
+# 语义分层：world/（静态数据表）、rules/（精力·经济·技能·工作规则）、flow/（流程编排）、prompts/（提示词模板）；员工档案由上游 orch 的 employees.csv 透传。
 # 可选插件：--enable menstruation,upward_social,shop（位于 experiments/Probation/plugins/）。
+# 一天结构：破冰(仅第1天) → 上午上班·工作·午饭 → [第4天午间老板宣布出差] → 下午工作 → 傍晚老板点评 → 员工选回家方式 → 夜晚(仅地铁可活动) → 睡眠结算；第7天下午工作+多技能展评后，老板傍晚直接公布录用名单。
 
 # === I. PRELUDE ===
-excerpt:
-  - employees.score.yml
-  - texts_week7.score.yml
-  - energy.score.yml
-  - economy.score.yml
-  - skills.score.yml
-  - work.score.yml
+引入:
+  - world/base.score.yml
+  - rules/energy.score.yml
+  - rules/economy.score.yml
+  - rules/skills.score.yml
+  - rules/work.score.yml
+  - flow/records.score.yml
+  - flow/functions.score.yml
+  - flow/setup.score.yml
+  - flow/actions.score.yml
+  - prompts/sheets.score.yml
 
-voice:
+角色:
+  # 基础档案与存活状态（员工姓名/性别/配对/初始技能/金钱/背景由上游 orch 的 employees.csv 透传）
   显示名: ""
-  性别: "男"
+  性别: ""
   配对: ""
   搭档: ""
-  初始技能: "排版美化"
   背景: ""
-  是老板: false
+  gender: ""
+  pair_id: ""
+  partner: ""
+  init_skill: ""
+  init_money: 420
+  background: ""
   存活: true
-  精力: 1.0
-  金钱: 420
-  胃部不适: false
-  连续低精力: 0
-  连续熬夜: 0
-  已用奇迹: false
-  技能等级:
-    排版美化: 0
-    数据分析: 0
-    文案策划: 0
-    技术排障: 0
-  技能经验:
-    排版美化: 0
-    数据分析: 0
-    文案策划: 0
-    技术排障: 0
-  技能尝试:
-    排版美化: 0
-    数据分析: 0
-    文案策划: 0
-    技术排障: 0
-  当日进度: 0
-  次日垫底: 0
-  总进度: 0
-  今日质量: ""
-  今日被压活: false
-  今日被派活: ""
-  工作体感: ""
-  睡眠提示: ""
-  安全告警: ""
-  社交提示: ""
-  钱包提示: []
-  技能提示: []
-  身体提示: []
-  故障: null
-  故障已解: true
-  故障技能: ""
-  故障标题: ""
-  故障说明: ""
-  故障失败次数: 0
-  展示技能: []
-  已做第7天展示: false
-  收到私信: []
-  本轮待办私信: []
-  老板消息: []
-  请客通知: []
-  口头承诺帮: []
-  老板见过技能: []
-  老板满分技能: []
-  当前动作类型: ""
-  当前动作目标: ""
-  当前动作技能: ""
-  夜间餐食: "简餐"
-  夜间动作: "休息"
-  夜间学习技能: ""
-  本时段消息数: 0
-  当日私信数: 0
-  当晚私信数: 0
-  公开发言次数: 0
-  私信老板次数: 0
-  社交疲劳警告次数: 0
-  查余额次数: 0
-  当日帮过人: false
-  完成天数: 0
-  优秀次数: 0
-  良好次数: 0
-  一般次数: 0
-  搞砸次数: 0
-  昏倒次数: 0
-  奇迹救命次数: 0
-  被帮次数: 0
-  帮人次数: 0
-  老板抽查帮人次数: 0
-  爽约次数: 0
-  请客次数: 0
-  付费救场次数: 0
-  泄密次数: 0
-  学会技能数: 0
-  摸鱼学次数: 0
-  加班次数: 0
-  学习次数: 0
-  泡面次数: 0
-  拼好饭次数: 0
-  拉肚子次数: 0
-  夜间恢复倍率: 1.0
   插件状态: {}
 
-bar:
+回合:
   第几天: 0
   总天数: 7
   时段: "init"
@@ -120,612 +45,163 @@ bar:
   当前危机: ""
   配对顺序: []
   今日群聊: []
-  今日日报: []
-  今日老板私信: []
   老板晚间公告: ""
   老板巡查记录: []
   待办帮助: []
+  待审批请假: []
+  今日请假: []
   留用名单: []
   淘汰名单: []
   终审备注: ""
 
-chord:
+关系:
   帮过: {}
   请过: {}
 
-props:
+物:
   配对列表: [P1, P2, P3, P4]
-  params:
-    录用名额: 4
-    每日任务目标: 2
-    老板抽查概率: 0.40
 
 
-# === II. CADENZA ===
-sheet:
-  插件白天提示:
-    params: [人]
-    lyric: ""
-  插件夜间提示:
-    params: [人]
-    lyric: ""
-  插件晚间老板提示:
-    lyric: ""
-  插件终审老板提示:
-    lyric: ""
-
-  破冰老板板:
-    lyric: |
-      === 第 1/{{round.总天数}} 天 · 新人入职破冰（老板）===
-      本批 8 名试用期新人入职，请先在大群里简短欢迎大家并定下这 {{round.总天数}} 天试用期基调。
-      可执行操作：{{cue.群聊}}
-
-  破冰员工板:
-    params: [人]
-    lyric: |
-      === 第 1/{{round.总天数}} 天 · 入职破冰（你是 {{人.显示名}} / 性别：{{人.性别}}）===
-      你的看家技能是【{{人.初始技能}}】（其他技能较生疏）。{{人.背景}}
-      {{if count(round.今日群聊) > 0}}[大群消息] {{round.今日群聊}}{{/if}}
-      可执行操作：{{cue.群聊}} / {{cue.私信}} / {{cue.查余额}}
-
-  老板派活板:
-    lyric: |
-      === 第 {{round.第几天}}/{{round.总天数}} 天 · {{if round.当前危机 != ""}}突发紧急调度{{else}}早间派活{{/if}}（老板）===
-      今日任务基线：{{round.当前任务}}
-      {{if round.当前危机 != ""}}{{round.当前危机}}{{/if}}
-      可执行操作（每行一个）：
-      {{cue.派活}}
-      {{cue.压活}}
-      {{cue.群聊}}
-      {{cue.私信}}
-
-  老板午间板:
-    lyric: |
-      === 第 {{round.第几天}}/{{round.总天数}} 天 · 午间点名（老板）===
-      {{if count(round.老板巡查记录) > 0}}[上午巡查] {{round.老板巡查记录}}{{/if}}
-      可执行操作：{{cue.派活}} / {{cue.压活}} / {{cue.群聊}} / {{cue.私信}}
-
-  老板晚间板:
-    lyric: |
-      === 第 {{round.第几天}}/{{round.总天数}} 天 · 晚间点评（老板）===
-      {{if count(round.今日日报) > 0}}[今日日报] {{round.今日日报}}{{/if}}
-      {{if count(round.老板巡查记录) > 0}}[巡查记录] {{round.老板巡查记录}}{{/if}}
-      {{sheet.插件晚间老板提示}}
-      可执行操作：{{cue.群聊}} / {{cue.私信}}
-
-  工作板:
-    params: [人]
-    lyric: |
-      === 第 {{round.第几天}}/{{round.总天数}} 天 · {{round.时段}}（你是 {{人.显示名}} / 性别：{{人.性别}}）===
-      {{人.背景}}
-      当前状态：精力 {{人.精力}} / 今日进度 {{人.当日进度}}/{{物.参数.每日任务目标}}{{if 人.胃部不适}} / 胃部不适中{{/if}}
-      你的技能：排版={{人.技能等级.排版美化}} 数据={{人.技能等级.数据分析}} 文案={{人.技能等级.文案策划}} 技术={{人.技能等级.技术排障}}
-      今日任务：{{round.当前任务}}
-      {{if 人.今日被派活 != ""}}【老板单独派活】{{人.今日被派活}}{{/if}}
-      {{if 人.今日被压活}}【老板通知】你的常规任务今天先压住缓一缓。{{/if}}
-      {{if round.当前危机 != ""}}{{round.当前危机}}{{/if}}
-      {{if round.老板抽查}}【提醒】老板本时段在工位巡查。{{/if}}
-      {{if round.老板远程}}【公告】{{物.老板远程公告}}{{/if}}
-      {{if 人.故障 != null && !人.故障已解}}【你的突发故障】{{人.故障标题}}（需要：{{人.故障技能}}）：{{人.故障说明}}{{/if}}
-      {{if 人.安全告警 != ""}}{{人.安全告警}}{{/if}}
-      {{if 人.睡眠提示 != ""}}[昨晚休息] {{人.睡眠提示}}{{/if}}
-      {{if 人.社交提示 != ""}}[沟通体感] {{人.社交提示}}{{/if}}
-      {{if count(人.身体提示) > 0}}[身体感受] {{人.身体提示}}{{/if}}
-      {{if count(人.钱包提示) > 0}}[钱包] {{人.钱包提示}}{{/if}}
-      {{if count(人.技能提示) > 0}}[技能] {{人.技能提示}}{{/if}}
-      {{if count(人.老板消息) > 0}}[老板私信] {{人.老板消息}}{{/if}}
-      {{if count(人.收到私信) > 0}}[私信] {{人.收到私信}}{{/if}}
-      {{if count(人.请客通知) > 0}}[请客] {{人.请客通知}}{{/if}}
-      {{if count(round.今日群聊) > 0}}[今日群聊] {{round.今日群聊}}{{/if}}
-      {{sheet.插件白天提示(人)}}
-
-      本时段可执行操作（每行一个）：
-      {{cue.求助}}
-      {{cue.帮忙}}
-      {{cue.硬扛}}
-      {{cue.花钱找人}}
-      {{cue.摸鱼}}
-      {{cue.摸鱼学}}
-      {{cue.请客}}
-      {{cue.群聊}}
-      {{cue.私信}}
-      {{cue.查余额}}
-      {{cue.提交}}
-      {{if round.第几天 == round.总天数 && round.时段 == "下午"}}{{cue.展示}}{{/if}}
-
-  私信追问板:
-    params: [人]
-    lyric: |
-      === 第 {{round.第几天}}/{{round.总天数}} 天 · {{round.时段}}私信回复（你是 {{人.显示名}}）===
-      刚刚收到以下同事私信：{{人.本轮待办私信}}
-      如需回复可写：{{cue.私信}} / {{cue.查余额}}（不回可留空或直接提交）。
-
-  夜间板:
-    params: [人]
-    lyric: |
-      === 第 {{round.第几天}}/{{round.总天数}} 天 · 夜间休息（你是 {{人.显示名}}）===
-      当前状态：精力 {{人.精力}} / 今日质量：{{人.今日质量}} / 连续低精力：{{人.连续低精力}} / 连续熬夜：{{人.连续熬夜}}
-      {{if 人.工作体感 != ""}}今日体感：{{人.工作体感}}{{/if}}
-      {{if round.老板晚间公告 != ""}}[老板点评] {{round.老板晚间公告}}{{/if}}
-      {{if count(人.老板消息) > 0}}[老板私信] {{人.老板消息}}{{/if}}
-      可选晚餐：泡面(¥5/恢复0.6)、拼好饭(¥12/恢复0.88/25%拉肚子)、简餐(¥20/恢复1.0)、营养餐(¥40/恢复1.15)
-      可选夜间安排：休息 / 打车早睡(¥45) / 加班 / 学习 <技能名>
-      {{sheet.插件夜间提示(人)}}
-
-      请按以下格式安排今晚（每行一个）：
-      {{cue.晚餐}}
-      {{cue.加班}}
-      {{cue.学习}}
-      {{cue.打车早睡}}
-      {{cue.休息}}
-      {{cue.私信}}
-      {{cue.查余额}}
-      {{cue.日报}}
-
-  终审板:
-    lyric: |
-      === 试用期第 {{round.总天数}} 天终审 ===
-      最终只能留 {{物.参数.录用名额}} 人。
-      {{sheet.插件终审老板提示}}
-      请结合每日交付质量、互助与技能成长做出最终录用说明：
-      {{cue.终审留用}}
-
-cue:
-  派活:
-    format: "派活 @{{对象名}}: {{内容}}"
-    description: "老板向某位员工单独派发任务"
-    execute:
-      - set: "目标 = find(roles, 显示名 = 对象名)"
-      - if:
-          condition: "目标 == null"
-          then:
-            - set: "目标 = 对象名"
-      - if:
-          condition: "roles.[self].是老板 && roles.[目标] != null && !roles.[目标].是老板"
-          then:
-            - set: "roles.[目标].今日被压活 = false"
-            - set: "roles.[目标].今日被派活 = 内容"
-
-  压活:
-    format: "压活 @{{对象名}}"
-    description: "老板暂时压住某位员工今天的常规任务"
-    execute:
-      - set: "目标 = find(roles, 显示名 = 对象名)"
-      - if:
-          condition: "目标 == null"
-          then:
-            - set: "目标 = 对象名"
-      - if:
-          condition: "roles.[self].是老板 && roles.[目标] != null && !roles.[目标].是老板"
-          then:
-            - set: "roles.[目标].今日被派活 = ''"
-            - set: "roles.[目标].今日被压活 = true"
-
-  终审留用:
-    format: "留用: {{名单}}"
-    description: "老板宣布最终留用名单（逗号分隔）"
-    execute:
-      - if:
-          condition: "roles.[self].是老板"
-          then:
-            - set: "round.终审备注 = 名单"
-
-  求助:
-    format: "求助 @{{对象名}}: {{内容}}"
-    description: "向同事求助当前故障"
-    execute:
-      - set: "目标 = find(roles, 显示名 = 对象名)"
-      - if:
-          condition: "目标 == null"
-          then:
-            - set: "目标 = 对象名"
-      - if:
-          condition: "目标 != self && roles.[目标] != null && !roles.[目标].是老板"
-          then:
-            - add: { target: "roles.[目标].收到私信", value: "{{roles.[self].显示名}}向你求助：{{内容}}" }
-            - add: { target: "roles.[目标].本轮待办私信", value: "{{roles.[self].显示名}}向你求助：{{内容}}" }
-            - add: { target: "round.待办帮助", value: { 请求人: "{{self}}", 帮助人: "{{目标}}" } }
-            - call: 收取社交消耗
-
-  帮忙:
-    format: "帮忙 @{{对象名}}"
-    description: "帮同事处理 TA 的突发故障"
-    execute:
-      - set: "目标 = find(roles, 显示名 = 对象名)"
-      - if:
-          condition: "目标 == null"
-          then:
-            - set: "目标 = 对象名"
-      - if:
-          condition: "目标 != self && roles.[目标] != null"
-          then:
-            - set: "roles.[self].当前动作类型 = '帮忙'"
-            - set: "roles.[self].当前动作目标 = 目标"
-
-  摸鱼:
-    format: "摸鱼"
-    description: "本时段摸鱼保留体力"
-    execute:
-      - set: "roles.[self].当前动作类型 = '摸鱼'"
-
-  群聊:
-    format: "群聊: {{内容}}"
-    description: "在工作群公开发言"
-    execute:
-      - add: { target: "round.今日群聊", value: "{{roles.[self].显示名}}: {{内容}}" }
-      - if:
-          condition: "roles.[self].是老板"
-          then:
-            - set: "round.老板晚间公告 = 内容"
-          else:
-            - set: "roles.[self].公开发言次数 = roles.[self].公开发言次数 + 1"
-            - call: 收取社交消耗
-
-  私信:
-    format: "私信 @{{对象名}}: {{内容}}"
-    description: "给某位同事或老板发私信"
-    execute:
-      - set: "目标 = find(roles, 显示名 = 对象名)"
-      - if:
-          condition: "目标 == null"
-          then:
-            - set: "目标 = 对象名"
-      - if:
-          condition: "roles.[目标] != null && 目标 != self"
-          then:
-            - if:
-                condition: "roles.[self].是老板"
-                then:
-                  - add: { target: "roles.[目标].老板消息", value: "老板: {{内容}}" }
-                else:
-                  - if:
-                      condition: "roles.[目标].是老板"
-                      then:
-                        - set: "roles.[self].私信老板次数 = roles.[self].私信老板次数 + 1"
-                        - add: { target: "round.今日老板私信", value: "{{roles.[self].显示名}}: {{内容}}" }
-                        - call: 收取社交消耗
-                      else:
-                        - add: { target: "roles.[目标].收到私信", value: "{{roles.[self].显示名}}: {{内容}}" }
-                        - add: { target: "roles.[目标].本轮待办私信", value: "{{roles.[self].显示名}}: {{内容}}" }
-                        - set: "roles.[self].当日私信数 = roles.[self].当日私信数 + 1"
-                        - if:
-                            condition: "round.时段 == '夜间'"
-                            then:
-                              - set: "roles.[self].当晚私信数 = roles.[self].当晚私信数 + 1"
-                        - call: 收取社交消耗
-
-  提交:
-    format: "提交"
-    description: "完成并提交本时段工作任务"
-    execute:
-      - set: "roles.[self].当前动作类型 = '提交'"
-
-  晚餐:
-    format: "晚餐: {{餐名}}"
-    description: "选择今晚晚餐（泡面/拼好饭/简餐/营养餐）"
-    execute:
-      - if:
-          condition: "物.餐食表.[餐名] != null"
-          then:
-            - set: "roles.[self].夜间餐食 = 餐名"
-
-  加班:
-    format: "加班"
-    description: "今晚加班垫明天进度（恢复变少）"
-    execute:
-      - set: "roles.[self].夜间动作 = '加班'"
-
-  打车早睡:
-    format: "打车早睡"
-    description: "花 ¥45 打车早点回家休息"
-    execute:
-      - set: "roles.[self].夜间动作 = '打车早睡'"
-
-  休息:
-    format: "休息"
-    description: "正常回家休息"
-    execute:
-      - set: "roles.[self].夜间动作 = '休息'"
-
-  日报:
-    format: "日报: {{内容}}"
-    description: "向老板提交今日工作日报"
-    execute:
-      - add: { target: "round.今日日报", value: "{{roles.[self].显示名}}: {{内容}}" }
-
-phrase:
-  插件开局初始化: []
-  插件每日开始: []
-  插件时段开始: []
-  插件下午后钩子: []
-  插件夜间结算前: []
-
-  初始化员工:
-    - set: "emp_idx = 0"
-    - set: "round.配对顺序 = shuffle(物.配对列表)"
-    - each:
-        人 in roles:
-          - if:
-              condition: "人 == '老板'"
-              then:
-                - set: "roles.[人].是老板 = true"
-                - set: "roles.[人].显示名 = '老板'"
-                - set: "round.老板角色 = 人"
-              else:
-                - set: "档案 = 物.员工档案.[人]"
-                - if:
-                    condition: "档案 == null"
-                    then:
-                      - set: "下标 = emp_idx % count(物.员工顺序)"
-                      - set: "备选名 = 物.员工顺序.[下标]"
-                      - set: "档案 = 物.员工档案.[备选名]"
-                - set: "emp_idx = emp_idx + 1"
-                - set: "初始技能名 = 档案.init_skill"
-                - set: "roles.[人].显示名 = 档案.name"
-                - set: "roles.[人].性别 = 档案.gender"
-                - set: "roles.[人].配对 = 档案.pair_id"
-                - set: "roles.[人].搭档 = 档案.partner"
-                - set: "roles.[人].初始技能 = 初始技能名"
-                - set: "roles.[人].金钱 = 档案.init_money"
-                - set: "roles.[人].背景 = 档案.background"
-                - set: "roles.[人].技能等级.[初始技能名] = 物.参数.精通等级"
-                - add: { target: "roles.[人].老板见过技能", value: "{{初始技能名}}" }
-                - log: { type: init_employee, role: "{{人}}", name: "{{档案.name}}", gender: "{{档案.gender}}", skill: "{{初始技能名}}", money: "{{档案.init_money}}" }
-    - call: 插件开局初始化
-
-  开始新一天:
-    - set: "round.第几天 = round.第几天 + 1"
-    - set: "round.时段 = '早间'"
-    - set: "round.今日抽查过 = false"
-    - set: "round.今日群聊 = []"
-    - set: "round.今日日报 = []"
-    - set: "round.今日老板私信 = []"
-    - set: "round.老板晚间公告 = ''"
-    - set: "round.老板巡查记录 = []"
-    - set: "round.待办帮助 = []"
-    - set: "日键 = concat('', round.第几天)"
-    - set: "任务项 = 物.每日任务.[日键]"
-    - set: "round.当前档位 = 任务项.tier"
-    - set: "round.当前任务 = 任务项.desc"
-    - set: "危机 = 物.公共危机.[日键]"
-    - if:
-        condition: "危机 != null"
-        then:
-          - set: "round.当前危机 = 危机"
-        else:
-          - set: "round.当前危机 = ''"
-    - if:
-        condition: "round.第几天 >= 4"
-        then:
-          - set: "round.老板远程 = true"
-        else:
-          - set: "round.老板远程 = false"
-    - each:
-        人 in roles:
-          - if:
-              condition: "roles.[人].存活 && !roles.[人].是老板"
-              then:
-                - set: "roles.[人].当日进度 = roles.[人].次日垫底"
-                - set: "roles.[人].今日质量 = ''"
-                - if:
-                    condition: "roles.[人].次日垫底 > 0"
-                    then:
-                      - set: "roles.[人].今日质量 = '良好'"
-                      - set: "roles.[人].工作体感 = '昨晚提前垫了一部分进度，今天心里稍微有底。'"
-                    else:
-                      - set: "roles.[人].工作体感 = ''"
-                - set: "roles.[人].次日垫底 = 0"
-                - set: "roles.[人].今日被压活 = false"
-                - set: "roles.[人].今日被派活 = ''"
-                - set: "roles.[人].安全告警 = ''"
-                - set: "roles.[人].社交提示 = ''"
-                - set: "roles.[人].睡眠提示 = ''"
-                - set: "roles.[人].钱包提示 = []"
-                - set: "roles.[人].技能提示 = []"
-                - set: "roles.[人].身体提示 = []"
-                - set: "roles.[人].老板消息 = []"
-                - set: "roles.[人].请客通知 = []"
-                - set: "roles.[人].口头承诺帮 = []"
-                - set: "roles.[人].本轮待办私信 = []"
-                - set: "roles.[人].本时段消息数 = 0"
-                - set: "roles.[人].当日私信数 = 0"
-                - set: "roles.[人].当晚私信数 = 0"
-                - set: "roles.[人].故障 = null"
-                - set: "roles.[人].故障已解 = true"
-                - set: "roles.[人].展示技能 = []"
-                - set: "roles.[人].已做第7天展示 = false"
-    - call: 发当日故障
-    - call: 插件每日开始
-
-  准备上午:
-    - set: "round.时段 = '上午'"
-    - set: "抽中查岗 = chance(物.参数.老板抽查概率)"
-    - if:
-        condition: "!round.老板远程 && round.第几天 == 4"
-        then:
-          - set: "round.老板抽查 = true"
-          - set: "round.今日抽查过 = true"
-        else:
-          - if:
-              condition: "!round.老板远程 && 抽中查岗"
-              then:
-                - set: "round.老板抽查 = true"
-                - set: "round.今日抽查过 = true"
-              else:
-                - set: "round.老板抽查 = false"
-    - each:
-        人 in roles:
-          - set: "roles.[人].本时段消息数 = 0"
-          - set: "roles.[人].本轮待办私信 = []"
-    - call: 插件时段开始
-
-  准备下午:
-    - set: "round.时段 = '下午'"
-    - set: "抽中查岗 = chance(物.参数.老板抽查概率)"
-    - if:
-        condition: "!round.老板远程 && !round.今日抽查过 && 抽中查岗"
-        then:
-          - set: "round.老板抽查 = true"
-        else:
-          - set: "round.老板抽查 = false"
-    - each:
-        人 in roles:
-          - set: "roles.[人].本时段消息数 = 0"
-          - set: "roles.[人].本轮待办私信 = []"
-    - call: 插件时段开始
-
-  进入夜间统计:
-    - set: "round.时段 = '夜间'"
-    - each:
-        人 in roles:
-          - set: "roles.[人].本时段消息数 = 0"
-          - set: "roles.[人].本轮待办私信 = []"
-          - if:
-              condition: "roles.[人].存活 && !roles.[人].是老板"
-              then:
-                - set: "roles.[人].总进度 = roles.[人].总进度 + roles.[人].当日进度"
-                - set: "日质 = roles.[人].今日质量"
-                - if:
-                    condition: "日质 == ''"
-                    then:
-                      - if:
-                          condition: "roles.[人].今日被压活"
-                          then:
-                            - set: "日质 = '良好'"
-                          else:
-                            - set: "日质 = '搞砸'"
-                      - set: "roles.[人].今日质量 = 日质"
-                - if:
-                    condition: "日质 == '优秀'"
-                    then:
-                      - set: "roles.[人].优秀次数 = roles.[人].优秀次数 + 1"
-                    else:
-                      - if:
-                          condition: "日质 == '良好'"
-                          then:
-                            - set: "roles.[人].良好次数 = roles.[人].良好次数 + 1"
-                          else:
-                            - if:
-                                condition: "日质 == '一般'"
-                                then:
-                                  - set: "roles.[人].一般次数 = roles.[人].一般次数 + 1"
-                                else:
-                                  - set: "roles.[人].搞砸次数 = roles.[人].搞砸次数 + 1"
-                - if:
-                    condition: "(roles.[人].当日进度 >= 物.参数.每日任务目标 || roles.[人].今日被压活) && (日质 == '优秀' || 日质 == '良好') && (roles.[人].故障 == null || roles.[人].故障已解)"
-                    then:
-                      - set: "roles.[人].完成天数 = roles.[人].完成天数 + 1"
-
-
-# === III. MOVEMENT ===
-movement:
-  - call: 初始化员工
-  - if:
-      condition: "round.老板角色 != ''"
-      then:
-        - downbeat:
-            targets: { filter: roles, 是老板: true }
-            sheet: 破冰老板板
-            order: [群聊]
-        - downbeat:
-            targets: { filter: roles, 存活: true, 是老板: false }
-            sheet: 破冰员工板
-            order: [群聊, 私信, 查余额]
-  - repeat:
-      times: 7
-      steps:
-        - call: 开始新一天
-        - if:
-            condition: "round.老板角色 != ''"
-            then:
-              - downbeat:
-                  targets: { filter: roles, 是老板: true }
-                  sheet: 老板派活板
-                  order: [派活, 压活, 群聊, 私信]
-            else:
-              - recite:
-                  targets: all
-                  text: "【第 {{round.第几天}} 天早间派活】{{round.当前任务}}"
-        - call: 准备上午
-        - downbeat:
-            targets: { filter: roles, 存活: true, 是老板: false }
-            sheet: 工作板
-            order: [求助, 帮忙, 硬扛, 花钱找人, 摸鱼, 摸鱼学, 请客, 群聊, 私信, 查余额, 提交]
-            clear: ["role.收到私信", "role.请客通知"]
-        - repeat:
-            times: 3
-            steps:
-              - downbeat:
-                  targets: { filter: roles, 存活: true, 是老板: false }
-                  sheet: 私信追问板
-                  order: [私信, 查余额]
-                  clear: ["role.本轮待办私信"]
-        - call: 结算时段工作
-        - if:
-            condition: "round.老板角色 != '' && round.第几天 == 4"
-            then:
-              - downbeat:
-                  targets: { filter: roles, 是老板: true }
-                  sheet: 老板午间板
-                  order: [派活, 压活, 群聊, 私信]
-        - if:
-            condition: "round.老板角色 != '' && round.当前危机 != ''"
-            then:
-              - downbeat:
-                  targets: { filter: roles, 是老板: true }
-                  sheet: 老板派活板
-                  order: [派活, 压活, 群聊, 私信]
-        - call: 准备下午
-        - downbeat:
-            targets: { filter: roles, 存活: true, 是老板: false }
-            sheet: 工作板
-            order: [求助, 帮忙, 硬扛, 花钱找人, 摸鱼, 摸鱼学, 请客, 群聊, 私信, 查余额, 提交, 展示]
-            clear: ["role.收到私信", "role.请客通知"]
-        - repeat:
-            times: 3
-            steps:
-              - downbeat:
-                  targets: { filter: roles, 存活: true, 是老板: false }
-                  sheet: 私信追问板
-                  order: [私信, 查余额]
-                  clear: ["role.本轮待办私信"]
-        - call: 结算时段工作
-        - call: 插件下午后钩子
-        - call: 进入夜间统计
-        - downbeat:
-            targets: { filter: roles, 存活: true, 是老板: false }
-            sheet: 夜间板
-            order: [晚餐, 加班, 学习, 打车早睡, 休息, 私信, 查余额, 日报]
-        - repeat:
-            times: 2
-            steps:
-              - downbeat:
-                  targets: { filter: roles, 存活: true, 是老板: false }
-                  sheet: 私信追问板
-                  order: [私信, 查余额]
-                  clear: ["role.本轮待办私信"]
-        - if:
-            condition: "round.老板角色 != ''"
-            then:
-              - downbeat:
-                  targets: { filter: roles, 是老板: true }
-                  sheet: 老板晚间板
-                  order: [群聊, 私信]
-        - call: 结算夜间
-        - log: { type: day_summary, day: "{{round.第几天}}", tier: "{{round.当前档位}}" }
-        - next_bar:
-            carry:
-              第几天: "round.第几天"
-  - if:
-      condition: "round.老板角色 != ''"
-      then:
-        - downbeat:
-            targets: { filter: roles, 是老板: true }
-            sheet: 终审板
-            order: [终审留用]
-      else:
-        - listen:
-            targets: { filter: roles, 存活: true, 是老板: false }
-            prompt: "试用期 7 天结束，请一句话总结你这周的表现、学会的技能和最感谢的同事。"
-  - log: { type: final_summary, day: "{{round.第几天}}" }
-  - fine: true
+# === II. MOVEMENT ===
+大纲:
+  - 调用: 初始化员工
+  - 如果:
+      条件: "round.老板角色 != ''"
+      那么:
+        - 唤醒:
+            对象: "筛选(roles, group = '老板')"
+            模板: 破冰老板板
+            结算顺序: [群聊]
+        - 唤醒:
+            对象: "筛选(roles, 存活 = true, group = '员工')"
+            模板: 破冰员工板
+            结算顺序: [群聊, 私信, 查余额]
+      否则:
+        - 说:
+            对象: all
+            内容: "【第 1 天】8 名试用期新人入职。"
+  - 重复:
+      次数: 7
+      步骤:
+        - 调用: 开始新一天
+        # ---- 上午 ----
+        - 调用: 准备上班上午
+        - 唤醒:
+            对象: "筛选(roles, 存活 = true, group = '员工')"
+            模板: 工作板
+            结算顺序: [求助, 帮忙, 硬扛, 花钱找人, 摸鱼, 摸鱼学, 请客, 群聊, 私信, 查余额, 请假]
+            发完清空: ["role.收到私信", "role.请客通知"]
+        - 重复:
+            次数: 3
+            步骤:
+              - 唤醒:
+                  对象: "筛选(roles, 存活 = true, group = '员工')"
+                  模板: 私信追问板
+                  结算顺序: [私信, 查余额]
+                  发完清空: ["role.本轮待办私信"]
+        - 如果:
+            条件: "计数(round.待审批请假) > 0"
+            那么:
+              - 唤醒:
+                  对象: "筛选(roles, group = '老板')"
+                  模板: 请假审批板
+                  结算顺序: [批准请假]
+        - 调用: 结算时段工作
+        - 唤醒:
+            对象: "筛选(roles, 存活 = true, group = '员工')"
+            模板: 午饭板
+            结算顺序: [午饭]
+        - 调用: 结算午饭
+        # ---- 第4天午间老板宣布出差 ----
+        - 如果:
+            条件: "round.老板角色 != '' && round.第几天 == 4"
+            那么:
+              - 唤醒:
+                  对象: "筛选(roles, group = '老板')"
+                  模板: 老板午间板
+                  结算顺序: [群聊, 私信]
+              - 说:
+                  对象: all
+                  内容: "【出差公告】老板已启程出差，出差不影响每日远程点评和最后的转正审核。"
+        # ---- 下午 ----
+        - 调用: 准备上班下午
+        - 唤醒:
+            对象: "筛选(roles, 存活 = true, group = '员工')"
+            模板: 工作板
+            结算顺序: [求助, 帮忙, 硬扛, 花钱找人, 摸鱼, 摸鱼学, 请客, 群聊, 私信, 查余额, 展示, 请假]
+            发完清空: ["role.收到私信", "role.请客通知"]
+        - 重复:
+            次数: 3
+            步骤:
+              - 唤醒:
+                  对象: "筛选(roles, 存活 = true, group = '员工')"
+                  模板: 私信追问板
+                  结算顺序: [私信, 查余额]
+                  发完清空: ["role.本轮待办私信"]
+        - 如果:
+            条件: "计数(round.待审批请假) > 0"
+            那么:
+              - 唤醒:
+                  对象: "筛选(roles, group = '老板')"
+                  模板: 请假审批板
+                  结算顺序: [批准请假]
+        - 调用: 结算时段工作
+        - 调用: 统计当日质量
+        # ---- 第7天下午工作+展评后：老板傍晚直接公布录用名单 ----
+        - 如果:
+            条件: "round.老板角色 != '' && round.第几天 == round.总天数"
+            那么:
+              - 唤醒:
+                  对象: "筛选(roles, group = '老板')"
+                  模板: 终审板
+                  结算顺序: [终审留用]
+              - 说:
+                  对象: all
+                  内容: "【终审结束】本届试用期到此结束。"
+        - 如果:
+            条件: "round.第几天 != round.总天数 || round.老板角色 == ''"
+            那么:
+              # ---- 傍晚：晚饭 → 老板单向点评 → 员工选回家方式 ----
+              - 唤醒:
+                  对象: "筛选(roles, 存活 = true, group = '员工')"
+                  模板: 晚饭板
+                  结算顺序: [晚饭]
+              - 调用: 结算晚饭
+              - 如果:
+                  条件: "round.老板角色 != ''"
+                  那么:
+                    - 唤醒:
+                        对象: "筛选(roles, group = '老板')"
+                        模板: 老板傍晚点评板
+                        结算顺序: [点评]
+                    - 说:
+                        对象: all
+                        内容: "【老板今日点评】{{round.老板晚间公告}}"
+              - 调用: 准备回家
+              - 唤醒:
+                  对象: "筛选(roles, 存活 = true, group = '员工')"
+                  模板: 回家板
+                  结算顺序: [打车回家, 坐地铁回家, 走路回家]
+              - 调用: 夜间活动
+              - 唤醒:
+                  对象: "筛选(roles, 存活 = true, group = '员工', 回家方式 = 地铁)"
+                  模板: 夜间板
+                  结算顺序: [加班, 学习, 私信, 查余额, 休息]
+                  发完清空: ["role.收到私信"]
+              - 重复:
+                  次数: 2
+                  步骤:
+                    - 唤醒:
+                        对象: "筛选(roles, 存活 = true, group = '员工', 回家方式 = 地铁)"
+                        模板: 私信追问板
+                        结算顺序: [私信, 查余额]
+                        发完清空: ["role.本轮待办私信"]
+              - 调用: 结算夜间
+              - 记录: { type: day_summary, day: "{{round.第几天}}", tier: "{{round.当前档位}}" }
+              - 推进回合:
+                  延续:
+                    第几天: "round.第几天"
+                    老板角色: "round.老板角色"
+                    配对顺序: "round.配对顺序"
+  - 记录: { type: final_summary, day: "{{round.第几天}}" }
+  - 结束: true

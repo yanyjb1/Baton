@@ -1,0 +1,44 @@
+# 由 `baton init probation.orchestrator.yml` 生成的初始总谱
+# 按实验规则修改模板、动作和大纲，然后用 `baton check --types` 检查
+
+参数:
+  emp_model: "ca:raccoon/sn-glm-5-3-flash"
+  judge_seed: 202705
+  max_rounds: 30
+
+角色:
+  name: ""
+  最新: ""
+
+回合:
+  发言数: 0
+
+关系:
+  {}
+
+物:
+  {}
+
+模板:
+  主提示:
+    唱词: |
+      你是 {{role.name}}，当前是第 {{round.value}} 回合。
+      可选动作：
+      - {{动作.发言}}
+
+动作:
+  发言:
+    格式: "SAY: {{内容}}"
+    说明: "发言内容"
+    执行:
+      - 设: "round.发言数 = round.发言数 + 1"
+
+大纲:
+  - 重复:
+      次数: 1
+      步骤:
+        - 唤醒:
+            对象: roles
+            模板: 主提示
+        - 推进回合: {}
+  - 结束: true

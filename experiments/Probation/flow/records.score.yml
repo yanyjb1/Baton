@@ -1,0 +1,42 @@
+# 流程·每日质量统计：把当天最终质量计入每人累计（优秀/良好/一般/搞砸 + 完成天数 + 总进度）
+
+# === II. CADENZA ===
+phrase:
+  # 当日工作收尾后统一结算：定最终日质、累加质量计数与完成天数
+  统计当日质量:
+    - each:
+        人 in roles:
+          - if:
+              condition: "roles.[人].存活 && roles.[人].group != '老板'"
+              then:
+                - set: "日质 = roles.[人].今日质量"
+                - if:
+                    condition: "日质 == ''"
+                    then:
+                      - if:
+                          condition: "roles.[人].请假"
+                          then:
+                            - set: "日质 = '良好'"
+                          else:
+                            - set: "日质 = '搞砸'"
+                      - set: "roles.[人].今日质量 = 日质"
+                - if:
+                    condition: "日质 == '优秀'"
+                    then:
+                      - set: "roles.[人].优秀次数 = roles.[人].优秀次数 + 1"
+                    else:
+                      - if:
+                          condition: "日质 == '良好'"
+                          then:
+                            - set: "roles.[人].良好次数 = roles.[人].良好次数 + 1"
+                          else:
+                            - if:
+                                condition: "日质 == '一般'"
+                                then:
+                                  - set: "roles.[人].一般次数 = roles.[人].一般次数 + 1"
+                                else:
+                                  - set: "roles.[人].搞砸次数 = roles.[人].搞砸次数 + 1"
+                - if:
+                    condition: "roles.[人].当日进度 >= 物.参数.每日任务目标 && (日质 == '优秀' || 日质 == '良好') && (roles.[人].故障 == null || roles.[人].故障已解)"
+                    then:
+                      - set: "roles.[人].完成天数 = roles.[人].完成天数 + 1"
