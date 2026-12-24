@@ -38,12 +38,9 @@ pub(crate) fn drain(cp: &mut Checkpoint) -> Option<LogData> {
     cp.pending_logs.pop_front()
 }
 
-fn call(cp: &Checkpoint, verb: CallVerb) -> Output {
+fn call(verb: CallVerb) -> Output {
     Output {
-        call: Some(Call {
-            verb,
-            state: cp.clone(),
-        }),
+        call: Some(Call { verb }),
         emit: None,
     }
 }
@@ -51,7 +48,7 @@ fn call(cp: &Checkpoint, verb: CallVerb) -> Output {
 fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Result<Output> {
     loop {
         let Some(top_idx) = cp.pc_stack.len().checked_sub(1) else {
-            return Ok(call(cp, CallVerb::Stop));
+            return Ok(call(CallVerb::Stop));
         };
         let block_id = cp.pc_stack[top_idx].block_id.clone();
         let step_idx = cp.pc_stack[top_idx].step_idx;
@@ -205,7 +202,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     roles: role_list,
                     action_order,
                 });
-                return Ok(call(cp, CallVerb::Wake(args)));
+                return Ok(call(CallVerb::Wake(args)));
             }
             Step::说(s) => {
                 let to = render_template(&score.templates, cp, &s.对象, &scope);
@@ -221,7 +218,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                         },
                     ));
                 }
-                return Ok(call(cp, CallVerb::Say { to, text }));
+                return Ok(call(CallVerb::Say { to, text }));
             }
             Step::探针(p) => {
                 let who: Vec<String> = resolve_source(cp, &p.对象, &scope)
@@ -235,14 +232,11 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 }
                 let ask = render_template(&score.templates, cp, &p.话术, &scope);
                 let times = p.次数.max(1);
-                return Ok(call(
-                    cp,
-                    CallVerb::Probe {
-                        who,
-                        ask: vec![ask],
-                        times,
-                    },
-                ));
+                return Ok(call(CallVerb::Probe {
+                    who,
+                    ask: vec![ask],
+                    times,
+                }));
             }
             Step::推进回合(spec) => {
                 // Capture carried-over fields before resetting round-scoped variables for the next round.
@@ -260,7 +254,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     cp.round_vars.insert(k, v);
                 }
                 cp.pc_stack[top_idx].step_idx += 1;
-                return Ok(call(cp, CallVerb::NextRound));
+                return Ok(call(CallVerb::NextRound));
             }
             Step::重问(r) => {
                 let role = render_template(&score.templates, cp, &r.角色, &scope);
@@ -270,11 +264,11 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     action_order,
                 });
                 cp.pc_stack[top_idx].step_idx += 1;
-                return Ok(call(cp, CallVerb::Retry { role }));
+                return Ok(call(CallVerb::Retry { role }));
             }
             Step::结束(_) => {
                 cp.pc_stack.clear();
-                return Ok(call(cp, CallVerb::Stop));
+                return Ok(call(CallVerb::Stop));
             }
         }
     }
@@ -353,12 +347,13 @@ fn build_wake_args(
         return (out, ordered);
     };
     let targets = resolve_source(cp, &w.对象, scope);
+    let target_set: std::collections::HashSet<&str> =
+        targets.iter().filter_map(Value::as_str).collect();
     // Follow the roster order received from `start.roles`.
     let roster = cp.ordered_roles();
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = std::collections::HashSet::with_capacity(target_set.len());
     for name in &roster {
-        if !targets.iter().any(|t| t.as_str() == Some(name.as_str())) || !seen.insert(name.clone())
-        {
+        if !target_set.contains(name.as_str()) || !seen.insert(name.as_str()) {
             continue;
         }
         render_wake_for(name, score, cp, tpl, scope, &mut out);
@@ -371,7 +366,7 @@ fn build_wake_args(
         if !cp.roles.contains_key(role_name) {
             continue;
         }
-        if seen.insert(role_name.to_string()) {
+        if seen.insert(role_name) {
             render_wake_for(role_name, score, cp, tpl, scope, &mut out);
             ordered.push(role_name.to_string());
         }

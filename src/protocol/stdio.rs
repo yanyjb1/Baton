@@ -1,14 +1,32 @@
-// stdin/stdout protocol event loop: decode one inbound line, apply it to the checkpoint, pump the
-// machine, and write the next call/log frame. All JSON framing lives in `wire`; this drives the loop.
-use std::io::{self, BufRead};
+// stdin/stdout protocol event loop: decode one inbound line, apply it to the checkpoint, stream any
+// stateless log frames straight out, and write the next stateful call frame.
+use std::io::{self, BufRead, Write};
 
 use anyhow::{Context, Result};
 
 use crate::machine::exec::block::BlockTable;
 use crate::machine::settle::handle_result;
 use crate::machine::state::checkpoint::{init_checkpoint, Checkpoint, PendingWake};
-use crate::protocol::wire::{emit_outcome, pump, InboundEvent};
+use crate::protocol::wire::{emit_call, emit_log, pump, InboundEvent, Outcome};
 use crate::score::schema::Score;
+
+// Stream consecutive log frames until the machine hits a suspension call carrying state.
+fn pump_and_emit(
+    out: &mut impl Write,
+    score: &Score,
+    blocks: &BlockTable,
+    cp: &mut Checkpoint,
+) -> Result<()> {
+    loop {
+        match pump(score, blocks, cp)? {
+            Outcome::Log(data) => emit_log(out, data)?,
+            Outcome::Call(call) => {
+                emit_call(out, &call.verb, cp)?;
+                return Ok(());
+            }
+        }
+    }
+}
 
 // Run the judge protocol loop over stdin/stdout: strictly one stateful call or log per event.
 pub fn run_stdio(score: &Score) -> Result<()> {
@@ -29,7 +47,7 @@ pub fn run_stdio(score: &Score) -> Result<()> {
         match evt.event.as_str() {
             "start" => {
                 let mut state = init_checkpoint(score, evt.round, &evt.roles, evt.params);
-                emit_outcome(&mut out, pump(score, &blocks, &mut state)?)?;
+                pump_and_emit(&mut out, score, &blocks, &mut state)?;
                 cp = Some(state);
             }
             "load" => {
@@ -45,10 +63,6 @@ pub fn run_stdio(score: &Score) -> Result<()> {
                 let call = evt.call.as_deref().unwrap_or("");
                 let state = cp.as_mut().context("received `result` before start/load")?;
                 state.round = evt.round;
-                if call == "log" {
-                    emit_outcome(&mut out, pump(score, &blocks, state)?)?;
-                    continue;
-                }
                 let pending_wake = if call == "wake" {
                     state
                         .pending_wake
@@ -79,7 +93,7 @@ pub fn run_stdio(score: &Score) -> Result<()> {
                     pending_retry,
                     evt.result.as_ref(),
                 )?;
-                emit_outcome(&mut out, pump(score, &blocks, state)?)?;
+                pump_and_emit(&mut out, score, &blocks, state)?;
             }
             "end" => {
                 let reason = evt.reason.as_deref().unwrap_or("unspecified");

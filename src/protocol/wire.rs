@@ -1,11 +1,11 @@
 // JSONL wire codec: the single place that knows the on-the-wire frame key names. Decodes inbound
-// events, encodes outbound call/log frames, and pumps the machine while preserving the per-log
-// resume protocol (every log frame carries state; the host echoes a `result{call:log}` to continue).
+// events, encodes outbound call/log frames, and pumps the machine (streaming stateless log frames
+// until the next suspension call, which carries the full resumable checkpoint state).
 use std::collections::BTreeMap;
 use std::io::Write;
 
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::machine::advance::{advance, drain};
@@ -34,10 +34,10 @@ pub struct InboundEvent {
     pub reason: Option<String>,
 }
 
-// What the machine wants next: a terminal call frame, or a log frame carrying the resumable state.
+// What the machine wants next: a terminal call frame carrying state, or a stateless log frame.
 pub enum Outcome {
     Call(Call),
-    Log(Value, Checkpoint),
+    Log(Value),
 }
 
 // Serialize one typed log event into its wire JSON payload.
@@ -84,10 +84,9 @@ pub fn log_to_json(data: &LogData) -> Value {
     }
 }
 
-// Convert one machine `Output` into the next wire outcome to emit (or None to advance again).
-// Encode a typed log event into its wire payload and pair it with the resumable state.
-fn log_outcome(log: LogData, cp: &Checkpoint) -> Outcome {
-    Outcome::Log(log_to_json(&log), cp.clone())
+// Encode a typed log event into its wire payload without cloning the checkpoint.
+fn log_outcome(log: LogData) -> Outcome {
+    Outcome::Log(log_to_json(&log))
 }
 
 // Pump the machine from `cp` until it yields a call or a log to surface, mirroring the original
@@ -95,58 +94,75 @@ fn log_outcome(log: LogData, cp: &Checkpoint) -> Outcome {
 pub fn pump(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Result<Outcome> {
     // Surface any log still buffered from a prior suspension before doing more work.
     if let Some(log) = drain(cp) {
-        return Ok(log_outcome(log, cp));
+        return Ok(log_outcome(log));
     }
     loop {
         let out = advance(score, blocks, cp)?;
         match (out.call, out.emit) {
             (Some(call), _) => return Ok(Outcome::Call(call)),
-            (None, Some(log)) => return Ok(log_outcome(log, cp)),
+            (None, Some(log)) => return Ok(log_outcome(log)),
             (None, None) => {
                 // Parked after buffering a relation batch: surface the first one.
                 if let Some(log) = drain(cp) {
-                    return Ok(log_outcome(log, cp));
+                    return Ok(log_outcome(log));
                 }
             }
         }
     }
 }
 
-// Encode one call frame: render the typed verb into `{call, args}` and attach its state snapshot.
+// Encode one call frame directly to `out` without materializing an intermediate `Value` tree.
 pub fn emit_call(out: &mut impl Write, verb: &CallVerb, state: &Checkpoint) -> Result<()> {
-    let (call, args) = call_frame(verb);
-    let frame = json!({ "call": call, "args": args, "state": state });
-    writeln!(out, "{frame}")?;
+    #[derive(Serialize)]
+    struct CallFrame<'a> {
+        call: &'static str,
+        args: CallArgs<'a>,
+        state: &'a Checkpoint,
+    }
+    #[derive(Serialize)]
+    #[serde(untagged)]
+    enum CallArgs<'a> {
+        Say {
+            to: &'a str,
+            text: &'a str,
+        },
+        Wake(&'a BTreeMap<String, String>),
+        Probe {
+            who: &'a [String],
+            ask: &'a [String],
+            times: usize,
+        },
+        Retry {
+            role: &'a str,
+        },
+        Empty {},
+    }
+
+    let (call, args) = match verb {
+        CallVerb::Say { to, text } => ("say", CallArgs::Say { to, text }),
+        CallVerb::Wake(map) => ("wake", CallArgs::Wake(map)),
+        CallVerb::Probe { who, ask, times } => (
+            "probe",
+            CallArgs::Probe {
+                who,
+                ask,
+                times: *times,
+            },
+        ),
+        CallVerb::NextRound => ("next_round", CallArgs::Empty {}),
+        CallVerb::Retry { role } => ("retry", CallArgs::Retry { role }),
+        CallVerb::Stop => ("stop", CallArgs::Empty {}),
+    };
+    let frame = CallFrame { call, args, state };
+    serde_json::to_writer(&mut *out, &frame)?;
+    out.write_all(b"\n")?;
     out.flush()?;
     Ok(())
 }
 
-// The single place mapping a typed verb to its wire name and argument object.
-fn call_frame(verb: &CallVerb) -> (&'static str, Value) {
-    match verb {
-        CallVerb::Say { to, text } => ("say", json!({ "to": to, "text": text })),
-        CallVerb::Wake(map) => ("wake", serde_json::to_value(map).unwrap_or(Value::Null)),
-        CallVerb::Probe { who, ask, times } => {
-            ("probe", json!({ "who": who, "ask": ask, "times": times }))
-        }
-        CallVerb::NextRound => ("next_round", json!({})),
-        CallVerb::Retry { role } => ("retry", json!({ "role": role })),
-        CallVerb::Stop => ("stop", json!({})),
-    }
-}
-
-// Encode one log frame with the state that lets the host resume after echoing `result{call:log}`.
-pub fn emit_log(out: &mut impl Write, data: Value, state: &Checkpoint) -> Result<()> {
-    let frame = json!({ "call": "log", "args": { "data": data }, "state": state });
+// Encode one stateless log frame; flushed when the following call frame is emitted.
+pub fn emit_log(out: &mut impl Write, data: Value) -> Result<()> {
+    let frame = json!({ "call": "log", "args": { "data": data } });
     writeln!(out, "{frame}")?;
-    out.flush()?;
     Ok(())
-}
-
-// Write whatever the machine yielded next to `out`.
-pub fn emit_outcome(out: &mut impl Write, outcome: Outcome) -> Result<()> {
-    match outcome {
-        Outcome::Call(call) => emit_call(out, &call.verb, &call.state),
-        Outcome::Log(data, state) => emit_log(out, data, &state),
-    }
 }

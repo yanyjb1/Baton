@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::machine::exec::step::mutate::RelationDelta;
-use crate::machine::state::checkpoint::Checkpoint;
 
 // A log event produced by the machine, one variant per event kind. Serialized only as opaque state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,10 +79,9 @@ pub enum CallVerb {
     Stop,
 }
 
-// One wire call the machine suspends on: the typed verb plus the resumable state snapshot.
+// One wire call the machine suspends on: the typed verb (state is borrowed by the protocol layer).
 pub struct Call {
     pub verb: CallVerb,
-    pub state: Checkpoint,
 }
 
 // The outcome of one advance: an optional terminal call, and an optional surfaced log (never both).
