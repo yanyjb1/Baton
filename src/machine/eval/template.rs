@@ -56,12 +56,17 @@ fn render_nodes(
             Node::If {
                 cond,
                 then_nodes,
+                elif_branches,
                 else_nodes,
             } => {
                 let branch = if eval_cond_str(cp, cond, scope) {
                     then_nodes
                 } else {
-                    else_nodes
+                    elif_branches
+                        .iter()
+                        .find(|(c, _)| eval_cond_str(cp, c, scope))
+                        .map(|(_, nodes)| nodes)
+                        .unwrap_or(else_nodes)
                 };
                 out.push_str(&render_nodes(templates, cp, branch, scope, depth));
             }

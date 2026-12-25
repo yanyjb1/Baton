@@ -122,6 +122,12 @@ fn convert_named_fields(val: &mut Value, style: Style) {
         };
         match zh {
             "步骤" | "那么" | "否则" | "执行" => convert_steps(&mut v, style),
+            "否则如果" => {
+                if let Value::Sequence(seq) = &mut v {
+                    seq.iter_mut()
+                        .for_each(|arm| convert_named_fields(arm, style));
+                }
+            }
             "条件" | "算" => rewrite_expr_node(&mut v, style),
             "对象" | "来源" => convert_source_node(&mut v, style),
             "值" | "字段" | "延续" | "唱词" | "内容" | "话术" | "说明" | "格式" => {
@@ -201,6 +207,11 @@ fn rewrite_template_tags(text: &str, style: Style) -> String {
             match brace::block(tag) {
                 Some(Block::Close("如果")) => format!("/{}", brace::block_kw("如果", style)),
                 Some(Block::Close("遍历")) => format!("/{}", brace::block_kw("遍历", style)),
+                Some(Block::ElseIf(cond)) => format!(
+                    "{} {}",
+                    brace::block_kw("否则如果", style),
+                    rewrite_expr_funcs(cond, style)
+                ),
                 Some(Block::Else) => brace::block_kw("否则", style).to_string(),
                 Some(Block::If(cond)) => format!(
                     "{} {}",

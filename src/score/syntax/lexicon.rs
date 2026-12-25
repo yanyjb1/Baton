@@ -203,6 +203,7 @@ pub const FIELD_KEYS: &[Keyword] = &[
     kw("算", "expr", "expr", "算式表达式"),
     kw("条件", "condition", "condition", "条件"),
     kw("那么", "then", "then", "如果分支步骤"),
+    kw("否则如果", "elif", "elif", "否则如果分支列表"),
     kw("否则", "else", "else", "否则分支步骤"),
     kw("次数", "times", "times", "重复次数/探针次数"),
     kw("步骤", "steps", "steps", "子步骤列表"),
@@ -428,6 +429,7 @@ pub const TEMPLATE_TAGS: &[Keyword] = &[
         "each",
         "模板内循环块起始，闭合写作 /遍历 或 /each",
     ),
+    kw("否则如果", "elif", "elif", "模板内否则如果分支"),
     kw("否则", "else", "else", "模板内否则分支"),
 ];
 

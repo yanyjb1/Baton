@@ -110,15 +110,21 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 }
             }
             Step::如果(s) => {
-                let cond_ok = eval_cond(cp, &s.条件, &scope).map_err(fail)?;
-                cp.pc_stack[top_idx].step_idx += 1;
-                let branch = if cond_ok {
-                    Some(Branch::Then)
-                } else if !s.否则.is_empty() {
-                    Some(Branch::Else)
+                let mut branch = None;
+                if eval_cond(cp, &s.条件, &scope).map_err(fail)? {
+                    branch = Some(Branch::Then);
                 } else {
-                    None
-                };
+                    for (i, arm) in s.否则如果.iter().enumerate() {
+                        if eval_cond(cp, &arm.条件, &scope).map_err(fail)? {
+                            branch = Some(Branch::ElseIf(i));
+                            break;
+                        }
+                    }
+                    if branch.is_none() && !s.否则.is_empty() {
+                        branch = Some(Branch::Else);
+                    }
+                }
+                cp.pc_stack[top_idx].step_idx += 1;
                 if let Some(branch) = branch {
                     push_frame(cp, &branch_id(&block_id, step_idx, branch), scope);
                 }

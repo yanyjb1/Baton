@@ -36,7 +36,14 @@ pub fn exec_inline_steps(
                 let branch = if eval_cond(cp, &s.条件, scope)? {
                     &s.那么
                 } else {
-                    &s.否则
+                    let mut picked = None;
+                    for arm in &s.否则如果 {
+                        if eval_cond(cp, &arm.条件, scope)? {
+                            picked = Some(&arm.那么);
+                            break;
+                        }
+                    }
+                    picked.unwrap_or(&s.否则)
                 };
                 exec_inline_steps(score, cp, branch, scope, rel_log, allow_segments)?;
             }

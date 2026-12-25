@@ -250,11 +250,22 @@ pub struct NewRecordStep {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct ElseIfArm {
+    #[serde(alias = "condition")]
+    pub 条件: Cond,
+    #[serde(alias = "then")]
+    pub 那么: Vec<Step>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct IfStep {
     #[serde(alias = "condition")]
     pub 条件: Cond,
     #[serde(alias = "then")]
     pub 那么: Vec<Step>,
+    #[serde(default, alias = "elif")]
+    pub 否则如果: Vec<ElseIfArm>,
     #[serde(default, alias = "else")]
     pub 否则: Vec<Step>,
 }

@@ -108,7 +108,12 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
                 check_inline_rng(loc, v, errors);
             }
         }
-        Step::如果(s) => check_cond(loc, &s.条件, errors),
+        Step::如果(s) => {
+            check_cond(loc, &s.条件, errors);
+            for (i, arm) in s.否则如果.iter().enumerate() {
+                check_cond(&format!("{loc}.否则如果[{i}]"), &arm.条件, errors);
+            }
+        }
         Step::重复(s) => {
             if let Some(n) = s.次数.as_i64() {
                 if n < 0 {
@@ -278,6 +283,13 @@ fn collect_step_calls(steps: &[Step]) -> Vec<String> {
             if let Cond::Expr(expr) = &s.条件 {
                 if let Ok(ast) = parse_expr(expr) {
                     collect_expr_calls(&ast, &mut out);
+                }
+            }
+            for arm in &s.否则如果 {
+                if let Cond::Expr(expr) = &arm.条件 {
+                    if let Ok(ast) = parse_expr(expr) {
+                        collect_expr_calls(&ast, &mut out);
+                    }
                 }
             }
         }

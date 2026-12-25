@@ -69,6 +69,7 @@ pub fn template_name(tag: &str) -> Option<&str> {
 pub enum Block<'a> {
     If(&'a str),
     Each(&'a str),
+    ElseIf(&'a str),
     Else,
     Close(&'static str),
 }
@@ -92,6 +93,9 @@ pub fn block(tag: &str) -> Option<Block<'_>> {
     }
     if bare(tag_kw("否则"), tag) {
         return Some(Block::Else);
+    }
+    if let Some(head) = tag_kw("否则如果").aliases().find_map(|a| tag.strip_prefix(a)) {
+        return Some(Block::ElseIf(head.trim()));
     }
     for zh in ["如果", "遍历"] {
         let kw = tag_kw(zh);

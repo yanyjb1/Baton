@@ -16,6 +16,7 @@ use super::Ty;
 // Locals each nested branch block runs under; unused branches mirror the current locals.
 struct Branches {
     then: BTreeMap<String, Ty>,
+    elif: Vec<BTreeMap<String, Ty>>,
     else_: BTreeMap<String, Ty>,
     body: BTreeMap<String, Ty>,
 }
@@ -68,6 +69,7 @@ fn walk(
         for (branch, kids) in step::children(step) {
             let mut sub = match branch {
                 step::Branch::Then => branches.then.clone(),
+                step::Branch::ElseIf(idx) => branches.elif.get(idx).cloned().unwrap_or_default(),
                 step::Branch::Else => branches.else_.clone(),
                 step::Branch::Body => branches.body.clone(),
             };
@@ -96,6 +98,7 @@ fn visit_step(
     let report_loc = if collect { "" } else { loc };
     let mut branches = Branches {
         then: same.clone(),
+        elif: Vec::new(),
         else_: same.clone(),
         body: same.clone(),
     };
@@ -143,15 +146,32 @@ fn visit_step(
             branches.body = loop_locals(&same, None, Ty::Unknown);
         }
         Step::如果(s) if !collect => {
+            let mut neg = same.clone();
             if let Cond::Expr(expr_str) = &s.条件 {
                 if let Ok(ast) = parse_expr(expr_str) {
                     let _ = infer_expr(&ast, env, locals, loc, errors);
-                    let (mut t, mut e) = (same.clone(), same.clone());
+                    let (mut t, mut e) = (neg.clone(), neg.clone());
                     apply_narrowing(&ast, env, &mut t, &mut e);
                     branches.then = t;
-                    branches.else_ = e;
+                    neg = e;
                 }
             }
+            branches.elif.reserve(s.否则如果.len());
+            for (i, arm) in s.否则如果.iter().enumerate() {
+                let mut arm_then = neg.clone();
+                if let Cond::Expr(expr_str) = &arm.条件 {
+                    if let Ok(ast) = parse_expr(expr_str) {
+                        let arm_loc = format!("{loc}.否则如果[{i}]");
+                        let _ = infer_expr(&ast, env, &neg, &arm_loc, errors);
+                        let (mut t, mut e) = (neg.clone(), neg.clone());
+                        apply_narrowing(&ast, env, &mut t, &mut e);
+                        arm_then = t;
+                        neg = e;
+                    }
+                }
+                branches.elif.push(arm_then);
+            }
+            branches.else_ = neg;
         }
         Step::移除(s) if !collect => {
             if let Some(Cond::Expr(expr_str)) = &s.条件 {

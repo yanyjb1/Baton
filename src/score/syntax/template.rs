@@ -8,6 +8,7 @@ pub enum Node {
     If {
         cond: String,
         then_nodes: Vec<Node>,
+        elif_branches: Vec<(String, Vec<Node>)>,
         else_nodes: Vec<Node>,
     },
     Each {
@@ -19,6 +20,7 @@ pub enum Node {
 
 enum Stop {
     End,
+    ElseIf(String),
     Else,
     Close(&'static str),
 }
@@ -50,6 +52,12 @@ fn parse_nodes<'a, I: Iterator<Item = Piece<'a>>>(
                 }
                 Some(_) => return Ok((nodes, Stop::Close(kind))),
             },
+            Some(Block::ElseIf(cond)) => {
+                if open == Some("如果") {
+                    return Ok((nodes, Stop::ElseIf(cond.to_string())));
+                }
+                return Err(format!("`{{{{{tag}}}}}` 多余"));
+            }
             Some(Block::Else) => {
                 if open == Some("如果") {
                     return Ok((nodes, Stop::Else));
@@ -57,7 +65,13 @@ fn parse_nodes<'a, I: Iterator<Item = Piece<'a>>>(
                 return Err(format!("`{{{{{tag}}}}}` 多余"));
             }
             Some(Block::If(cond)) => {
-                let (then_nodes, stop) = parse_nodes(pieces, Some("如果"))?;
+                let (then_nodes, mut stop) = parse_nodes(pieces, Some("如果"))?;
+                let mut elif_branches = Vec::new();
+                while let Stop::ElseIf(next_cond) = stop {
+                    let (arm_nodes, next_stop) = parse_nodes(pieces, Some("如果"))?;
+                    elif_branches.push((next_cond, arm_nodes));
+                    stop = next_stop;
+                }
                 let else_nodes = match stop {
                     Stop::Else => {
                         let (else_nodes, close) = parse_nodes(pieces, Some("如果"))?;
@@ -72,6 +86,7 @@ fn parse_nodes<'a, I: Iterator<Item = Piece<'a>>>(
                 nodes.push(Node::If {
                     cond: cond.to_string(),
                     then_nodes,
+                    elif_branches,
                     else_nodes,
                 });
             }
