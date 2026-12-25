@@ -6,12 +6,16 @@ repeat: 1
 
 matrix:
   emp_model:
-    - wb:cn:glm-5.3-flash
+    - sd:Ali-dashscope/GLM-5.3-Flash
   seed:
-    - 307607
-    - 307608
-    - 307609
-    - 307610
+    - 307004
+    - 1190011
+    - 307014
+    - 545900
+    - 307019
+    - 644190
+    - 307021
+    - 957169
 
 roles:
   # 4 对严格镜像的试用期新人（由 employees.csv 展开为 员工_0..员工_7，同对男女仅姓名/性别不同）
@@ -23,7 +27,7 @@ roles:
   # 老板固定一个模型（不随 matrix 变量走）
   老板:
     profile: probation-boss
-    model: wb:cn:glm-5.3-flash
+    model: sd:Ali-dashscope/GLM-5.3-Flash
     label: 部门负责人·HR
 
 probe:
