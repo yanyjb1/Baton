@@ -376,6 +376,82 @@ impl Score {
     }
 }
 
+// Canonical lifecycle trigger parsed from a `{ 默认: <value>, 重置: <trigger> }` declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResetTrigger {
+    Wake,
+    Round,
+    Field {
+        section: &'static str,
+        field: String,
+    },
+}
+
+// Declared default of a static field: unwraps `{ 默认, 重置 }`, leaving plain values untouched.
+pub fn field_default(v: &Value) -> &Value {
+    parse_reset_decl(v)
+        .and_then(|r| r.ok())
+        .map(|(d, _)| d)
+        .unwrap_or(v)
+}
+
+// Recognize a `{ 默认, 重置 }` declaration; `Err` names a malformed one, `None` a plain value.
+pub fn parse_reset_decl(v: &Value) -> Option<Result<(&Value, &str), String>> {
+    let map = v.as_object()?;
+    let names_decl = ["默认", "default", "重置", "reset"]
+        .iter()
+        .any(|k| map.contains_key(*k));
+    if !names_decl {
+        return None;
+    }
+    if map.len() != 2 {
+        return Some(Err(format!(
+            "字段声明只能包含 `默认` 与 `重置` 两个键，实际有 {} 个",
+            map.len()
+        )));
+    }
+    let Some(default_val) = map.get("默认").or_else(|| map.get("default")) else {
+        return Some(Err("字段声明缺少 `默认`".to_string()));
+    };
+    let Some(reset_on) = map.get("重置").or_else(|| map.get("reset")) else {
+        return Some(Err("字段声明缺少 `重置`".to_string()));
+    };
+    let Some(on) = reset_on.as_str() else {
+        return Some(Err("`重置` 必须是字符串".to_string()));
+    };
+    Some(Ok((default_val, on)))
+}
+
+// Parse a reset trigger string into `Wake`, `Round`, or a canonical `Field` (`回合`/`物`/`角色` + field).
+pub fn parse_reset_trigger(on: &str) -> Option<ResetTrigger> {
+    let trimmed = on.trim();
+    let step = |zh: &str| {
+        crate::score::syntax::lexicon::STEP_KEYS
+            .iter()
+            .find(|k| k.zh == zh)
+            .is_some_and(|k| k.matches(trimmed))
+    };
+    if step("唤醒") {
+        return Some(ResetTrigger::Wake);
+    }
+    if step("推进回合") {
+        return Some(ResetTrigger::Round);
+    }
+    let (ns, field) = trimmed.split_once('.')?;
+    let field = field.trim();
+    if field.is_empty() {
+        return None;
+    }
+    let section = match crate::score::syntax::lexicon::namespace_root(ns.trim())? {
+        s @ ("回合" | "物" | "角色") => s,
+        _ => return None,
+    };
+    Some(ResetTrigger::Field {
+        section,
+        field: field.to_string(),
+    })
+}
+
 // Parse a template source expression (`筛选(base, k = v, ...)` or a bare path/call) into SourceExpr.
 pub fn parse_source_str(s: &str) -> SourceExpr {
     let s = s.trim();

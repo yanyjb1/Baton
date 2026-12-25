@@ -106,9 +106,9 @@ pub fn exec_mut_step(
 ) -> Result<(), String> {
     match step {
         Step::设(s) => exec_set(score, cp, s, scope, rel_log)?,
-        Step::加入(s) => exec_push(cp, s, scope, rel_log),
-        Step::移除(s) => exec_remove(cp, s, scope, rel_log)?,
-        Step::新建(s) => create_record(cp, s, scope),
+        Step::加入(s) => exec_push(score, cp, s, scope, rel_log),
+        Step::新建(s) => create_record(score, cp, s, scope),
+        Step::移除(s) => exec_remove(score, cp, s, scope, rel_log)?,
         _ => {}
     }
     Ok(())
@@ -129,8 +129,8 @@ fn exec_set(
             .map(|v| resolve_data_value(cp, v, scope))
             .unwrap_or(Value::Null)
     };
+    let segs = segments(cp, &s.目标, scope);
     if is_rel_path(&s.目标) {
-        let segs = segments(cp, &s.目标, scope);
         if segs.len() == 2 {
             diff_rel_graph(cp, &segs[1], &val, rel_log);
         } else if segs.len() == 3 {
@@ -144,11 +144,12 @@ fn exec_set(
             diff_adj(&segs[1], &segs[2], old_tos, &new_tos, rel_log);
         }
     }
-    write_path(cp, &s.目标, val, scope);
+    write_path(score, cp, &s.目标, val, scope);
     Ok(())
 }
 
 fn exec_push(
+    score: &Score,
     cp: &mut Checkpoint,
     s: &crate::score::schema::PushStep,
     scope: &mut Scope,
@@ -168,10 +169,11 @@ fn exec_push(
     } else {
         arr.push(item);
     }
-    write_path(cp, &s.目标, Value::Array(arr), scope);
+    write_path(score, cp, &s.目标, Value::Array(arr), scope);
 }
 
 fn exec_remove(
+    score: &Score,
     cp: &mut Checkpoint,
     s: &crate::score::schema::RemoveStep,
     scope: &mut Scope,
@@ -210,12 +212,12 @@ fn exec_remove(
             push_rel_delta(cp, &s.目标, "remove", item, scope, rel_log);
         }
     }
-    write_path(cp, &s.目标, Value::Array(kept), scope);
+    write_path(score, cp, &s.目标, Value::Array(kept), scope);
     Ok(())
 }
 
 // Mint an id `<prefix><n>`, insert the record into `物.<集合>`, and optionally bind the id to a local.
-fn create_record(cp: &mut Checkpoint, s: &NewRecordStep, scope: &mut Scope) {
+fn create_record(score: &Score, cp: &mut Checkpoint, s: &NewRecordStep, scope: &mut Scope) {
     let prefix = s.前缀.clone().unwrap_or_else(|| "R".into());
     if !cp.object_seq.contains_key(&s.集合) {
         let existing_max = cp
@@ -242,17 +244,19 @@ fn create_record(cp: &mut Checkpoint, s: &NewRecordStep, scope: &mut Scope) {
     for (k, v) in &s.字段 {
         record.insert(k.clone(), resolve_data_value(cp, v, scope));
     }
-    let collection = cp
+    let mut collection = cp
         .objects
-        .entry(s.集合.clone())
-        .or_insert_with(|| Value::Object(Default::default()));
+        .get(&s.集合)
+        .cloned()
+        .unwrap_or_else(|| Value::Object(Default::default()));
     if !collection.is_object() {
-        *collection = Value::Object(Default::default());
+        collection = Value::Object(Default::default());
     }
     collection
         .as_object_mut()
         .unwrap()
         .insert(id.clone(), Value::Object(record));
+    write_path(score, cp, &format!("物.{}", s.集合), collection, scope);
     if let Some(bind) = &s.记为 {
         scope.insert(bind.clone(), json!(id));
     }

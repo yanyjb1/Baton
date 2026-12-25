@@ -15,7 +15,10 @@ use crate::machine::exec::step::cond::{eval_cond, merged_locals};
 use crate::machine::exec::step::func::exec_func_call_step;
 use crate::machine::exec::step::mutate::exec_mut_step;
 use crate::machine::ops::value::as_num;
-use crate::machine::state::checkpoint::{Checkpoint, Frame, LoopState, PendingRetry, PendingWake};
+use crate::machine::state::checkpoint::{
+    declared_default, reset_on_round_advance, reset_on_wake, unwrap_default_map, Checkpoint, Frame,
+    LoopState, PendingRetry, PendingWake,
+};
 use crate::score::ast::step::Branch;
 use crate::score::schema::{Score, Step, TemplateSpec, WakeStep};
 use crate::score::syntax::brace;
@@ -202,11 +205,14 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                         .map(|t| brace::action_refs(&t.唱词))
                         .unwrap_or_default()
                 };
+                // Reset wake-scoped fields before clearing the per-wake inbox payloads.
+                reset_on_wake(score, cp);
                 for path in &w.发完清空 {
+                    let clear_val = declared_default(score, path).unwrap_or_else(|| json!([]));
                     for r in &role_list {
                         let mut rscope = scope.clone();
                         rscope.insert("role".into(), json!(r));
-                        write_path(cp, path, json!([]), &mut rscope);
+                        write_path(score, cp, path, clear_val.clone(), &mut rscope);
                     }
                 }
                 for r in &role_list {
@@ -263,10 +269,12 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                             .collect()
                     })
                     .unwrap_or_default();
-                cp.round_vars = score.round.clone();
+                let old_round = cp.round_vars.clone();
+                cp.round_vars = unwrap_default_map(&score.round);
                 for (k, v) in carried {
                     cp.round_vars.insert(k, v);
                 }
+                reset_on_round_advance(score, cp, &old_round);
                 cp.pc_stack[top_idx].step_idx += 1;
                 return Ok(call(CallVerb::NextRound));
             }

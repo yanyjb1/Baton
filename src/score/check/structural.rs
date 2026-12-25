@@ -5,7 +5,9 @@ use serde_json::Value;
 
 use crate::score::ast::step;
 use crate::score::check::types::{typecheck_score, TypeReport};
-use crate::score::schema::{Cond, Score, Step};
+use crate::score::schema::{
+    parse_reset_decl, parse_reset_trigger, Cond, ResetTrigger, Score, Step,
+};
 use crate::score::syntax::brace;
 use crate::score::syntax::expr::{collect_expr_calls, parse_call, parse_expr};
 use crate::score::syntax::lexicon as keyword;
@@ -25,6 +27,47 @@ pub fn check_score(score: &Score) -> Vec<String> {
 
     if score.outline.is_empty() {
         errors.push("缺少必需的大纲入口（大纲 / outline / movement 不能为空）".to_string());
+    }
+
+    for (section, map) in [
+        ("角色", &score.role),
+        ("回合", &score.round),
+        ("物", &score.objects),
+    ] {
+        for (field, val) in map {
+            let Some(decl) = parse_reset_decl(val) else {
+                continue;
+            };
+            let (_, on) = match decl {
+                Ok(parsed) => parsed,
+                Err(msg) => {
+                    errors.push(format!("{section}.{field} 声明无效：{msg}"));
+                    continue;
+                }
+            };
+            let Some(trigger) = parse_reset_trigger(on) else {
+                errors.push(format!(
+                    "{section}.{field}.重置 取值 `{on}` 无效：仅支持 `唤醒`、`推进回合` 或 `回合.<字段>` / `物.<字段>` / `角色.<字段>`"
+                ));
+                continue;
+            };
+            if let ResetTrigger::Field {
+                section: target,
+                field: target_field,
+            } = &trigger
+            {
+                let declared = match *target {
+                    "角色" => score.role.contains_key(target_field),
+                    "回合" => score.round.contains_key(target_field),
+                    _ => score.objects.contains_key(target_field),
+                };
+                if !declared {
+                    errors.push(format!(
+                        "{section}.{field}.重置 引用了未声明的 {target}.{target_field}"
+                    ));
+                }
+            }
+        }
     }
 
     // Every `{{动作.x}}` a template advertises must resolve to a declared action.

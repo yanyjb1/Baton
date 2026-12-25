@@ -5,8 +5,9 @@ use serde_json::Value;
 
 use crate::machine::eval::expr::eval_expr_str;
 use crate::machine::state::access::{read_segs, write_segs};
-use crate::machine::state::checkpoint::Checkpoint;
-use crate::score::syntax::path::{split, Seg};
+use crate::machine::state::checkpoint::{reset_on_path_change, Checkpoint};
+use crate::score::schema::Score;
+use crate::score::syntax::path::{split, static_field, Seg};
 
 pub use crate::machine::state::access::Scope;
 
@@ -52,8 +53,24 @@ pub fn read_path(cp: &Checkpoint, path: &str, scope: &Scope) -> Value {
     read_segs(cp, &segments(cp, path, scope), scope)
 }
 
-// Write a value by path across every namespace, resolving dynamic keys first.
-pub fn write_path(cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Scope) {
+// Write a value by path across every namespace; a change to a lifecycle-tracked static field fires its `重置`.
+pub fn write_path(score: &Score, cp: &mut Checkpoint, path: &str, value: Value, scope: &mut Scope) {
     let segs = segments(cp, path, scope);
+    let target = static_field(&segs);
+    let old = target.as_ref().map(|_| read_segs(cp, &segs, scope));
     write_segs(cp, &segs, value, scope);
+    let Some(target) = target else {
+        return;
+    };
+    if old.as_ref() == Some(&read_segs(cp, &segs, scope)) {
+        return;
+    }
+    let role_opt = match target.role {
+        Some(r) => Some(r.to_string()),
+        None if target.section == "角色" => {
+            scope.get("role").and_then(Value::as_str).map(String::from)
+        }
+        None => None,
+    };
+    reset_on_path_change(score, cp, &target, role_opt.as_deref());
 }

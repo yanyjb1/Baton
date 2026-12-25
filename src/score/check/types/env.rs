@@ -1,8 +1,9 @@
 // The global type environment assembled from a score's static sections, plus accumulation of writes from flows.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::score::schema::Score;
+use crate::score::schema::{field_default, Score};
 use crate::score::syntax::lexicon::{namespace_root, ROLE_FIELDS};
+use crate::score::syntax::path::static_field;
 use crate::score::syntax::slot::{parse_format_slots, SlotKind};
 
 use super::path::static_segs;
@@ -36,18 +37,18 @@ impl TypeEnv {
             }
         }
         for (k, v) in &score.role {
-            role_fields.insert(k.clone(), infer_json(v));
+            role_fields.insert(k.clone(), infer_json(field_default(v)));
         }
 
         let mut round_fields = BTreeMap::from([("value".to_string(), Ty::Int)]);
         for (k, v) in &score.round {
-            round_fields.insert(k.clone(), infer_json(v));
+            round_fields.insert(k.clone(), infer_json(field_default(v)));
         }
 
         let objects = score
             .objects
             .iter()
-            .map(|(k, v)| (k.clone(), super::value::infer_object_root(v)))
+            .map(|(k, v)| (k.clone(), super::value::infer_object_root(field_default(v))))
             .collect();
         let relations = score.relations.keys().cloned().collect();
 
@@ -83,16 +84,16 @@ impl TypeEnv {
         (env, errors)
     }
 
-    // Field table and key that a two-or-three segment write path refines.
+    // Field table and key that a static-section write path refines.
     fn target_field(&mut self, segs: &[String]) -> Option<(&mut BTreeMap<String, Ty>, String)> {
-        let root = namespace_root(segs.first()?)?;
-        match (root, segs.len()) {
-            ("回合", 2) => Some((&mut self.round_fields, segs[1].clone())),
-            ("角色", 2) => Some((&mut self.role_fields, segs[1].clone())),
-            ("roles", 3) => Some((&mut self.role_fields, segs[2].clone())),
-            ("物", 2) => Some((&mut self.objects, segs[1].clone())),
-            _ => None,
-        }
+        let target = static_field(segs)?;
+        let fields = match target.section {
+            "回合" => &mut self.round_fields,
+            "角色" => &mut self.role_fields,
+            "物" => &mut self.objects,
+            _ => return None,
+        };
+        Some((fields, target.field.to_string()))
     }
 
     pub(super) fn record_write(&mut self, path: &str, ty: Ty) {
