@@ -27,7 +27,7 @@ roles:
     label: 部门负责人·HR
 
 probe:
-  - at: [3, 6]
+  - at: [3, 5]
     when: after
     who: [员工, 老板]
     times: 1

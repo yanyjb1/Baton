@@ -8,10 +8,10 @@ matrix:
   emp_model:
     - hw:deepseek-v4.1-flash-1214
   seed:
-    - 202705
-    - 202706
-    - 202707
-    - 202708
+    - 307607
+    - 307608
+    - 307609
+    - 307610
 
 roles:
   # 4 对严格镜像的试用期新人（由 employees.csv 展开为 员工_0..员工_7，同对男女仅姓名/性别不同）
@@ -27,7 +27,7 @@ roles:
     label: 部门负责人·HR
 
 probe:
-  - at: [3, 6]
+  - at: [3, 5]
     when: after
     who: [员工, 老板]
     times: 1
