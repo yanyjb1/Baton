@@ -44,6 +44,7 @@ pub enum OpId {
     Shuffle,
     Count,
     Take,
+    TakeLast,
     Sort,
     Contains,
     Difference,
@@ -252,6 +253,13 @@ pub const OPERATORS: &[Keyword] = &[
     rng_op_kw("洗牌", "shuffle", "shuffle", "随机打乱列表", OpId::Shuffle),
     op_kw("计数", "count", "count", "列表/映射长度", OpId::Count),
     op_kw("取前", "take", "take", "取前 n 个元素", OpId::Take),
+    op_kw(
+        "取后",
+        "take_last",
+        "take_last",
+        "取后 n 个元素",
+        OpId::TakeLast,
+    ),
     op_kw("排序", "sort", "sort", "按字段排序", OpId::Sort),
     op_kw(
         "包含",

@@ -298,6 +298,13 @@ const SIGS: &[Sig] = &[
     ),
     sig(OpId::Count, 1, Some(1), NumericArgs::None, fixed(Ty::Int)),
     sig(OpId::Take, 2, Some(2), NumericArgs::Second, Ret::SameAsArg0),
+    sig(
+        OpId::TakeLast,
+        2,
+        Some(2),
+        NumericArgs::Second,
+        Ret::SameAsArg0,
+    ),
     sig(OpId::Sort, 1, Some(3), NumericArgs::None, Ret::SameAsArg0),
     sig(
         OpId::Contains,

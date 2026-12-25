@@ -19,6 +19,7 @@ pub fn call_op(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
         | OpId::Shuffle
         | OpId::Count
         | OpId::Take
+        | OpId::TakeLast
         | OpId::Sort
         | OpId::Contains
         | OpId::Difference

@@ -50,6 +50,12 @@ pub fn call_builtin(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
             let n = num_arg(args, 1, 0.0).max(0.0) as usize;
             Value::Array(list_arg(args, 0).into_iter().take(n).collect())
         }
+        OpId::TakeLast => {
+            let n = num_arg(args, 1, 0.0).max(0.0) as usize;
+            let items = list_arg(args, 0);
+            let start = items.len().saturating_sub(n);
+            Value::Array(items.into_iter().skip(start).collect())
+        }
         OpId::Sort => sort_list(args),
         OpId::Contains => {
             let item = args.first().cloned().unwrap_or(Value::Null);
