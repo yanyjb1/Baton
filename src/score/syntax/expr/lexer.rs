@@ -73,6 +73,16 @@ pub fn split_assign(s: &str) -> Option<(&str, &str)> {
     None
 }
 
+// Split an assignment's left side into destructuring targets on top-level commas; tight brackets stay intact.
+pub fn parse_specs(lhs: &str) -> Vec<String> {
+    split_args(lhs)
+        .into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
 // Split a call's arguments on top-level commas only so nested calls remain intact.
 pub fn split_args(s: &str) -> Vec<&str> {
     let mut out = Vec::new();

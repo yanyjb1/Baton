@@ -115,17 +115,17 @@ pub(super) fn infer_expr(
             infer_binary(*op, lhs, rhs, &lt, &rt, loc, report, errors)
         }
         Expr::Call { name, args } => {
+            let arg_locals = filter_locals(name, args, env, locals);
+            let scope: &BTreeMap<String, Ty> = arg_locals.as_ref().unwrap_or(locals);
             let arg_tys: Vec<Ty> = args
                 .iter()
-                .map(|a| infer_expr(a.expr(), env, locals, loc, errors))
+                .map(|a| infer_expr(a.expr(), env, scope, loc, errors))
                 .collect();
             check_builtin_call(
                 name,
                 keyword::resolve_op(name),
-                args,
                 &arg_tys,
                 env,
-                locals,
                 loc,
                 report,
                 errors,
@@ -274,6 +274,7 @@ const SIGS: &[Sig] = &[
         Ret::MaybeFloat,
     ),
     sig(OpId::ToBool, 1, Some(1), NumericArgs::None, Ret::MaybeBool),
+    sig(OpId::Index, 2, Some(2), NumericArgs::None, fixed(Ty::Int)),
     sig(OpId::Clamp, 3, Some(3), NumericArgs::All, fixed(Ty::Float)),
     sig(OpId::Max, 1, None, NumericArgs::All, fixed(Ty::Float)),
     sig(OpId::Min, 1, None, NumericArgs::All, fixed(Ty::Float)),
@@ -435,10 +436,8 @@ fn arity_err(
 fn check_builtin_call(
     name: &str,
     op: Option<OpId>,
-    raw_args: &[CallArg],
     arg_tys: &[Ty],
     env: &TypeEnv,
-    locals: &BTreeMap<String, Ty>,
     loc: &str,
     report: bool,
     errors: &mut Vec<String>,
@@ -464,8 +463,12 @@ fn check_builtin_call(
             .first()
             .cloned()
             .unwrap_or(Ty::List(Box::new(Ty::Unknown))),
-        Ret::FilterList => Ty::List(Box::new(path_arg_elem(raw_args, env, locals))),
-        Ret::FindNullable => Ty::nullable(path_arg_elem(raw_args, env, locals)),
+        Ret::FilterList => Ty::List(Box::new(
+            arg_tys.first().cloned().map_or(Ty::Unknown, list_elem),
+        )),
+        Ret::FindNullable => Ty::nullable(
+            arg_tys.first().cloned().map_or(Ty::Unknown, list_elem),
+        ),
         Ret::ChooseNullable => match arg_tys.first() {
             Some(Ty::List(e)) => Ty::nullable(*e.clone()),
             _ => Ty::Unknown,
@@ -547,10 +550,37 @@ fn check_numeric_args(
     }
 }
 
-// Element type of a query function's first argument when it is a bare namespace path.
-fn path_arg_elem(raw_args: &[CallArg], env: &TypeEnv, locals: &BTreeMap<String, Ty>) -> Ty {
-    match raw_args.first() {
-        Some(CallArg::Expr(Expr::Path(p))) => elem_of_path(p, env, locals),
+// Extend locals with a filter/find item's fields so positional predicates type-check against the entry.
+fn filter_locals(
+    name: &str,
+    args: &[CallArg],
+    env: &TypeEnv,
+    locals: &BTreeMap<String, Ty>,
+) -> Option<BTreeMap<String, Ty>> {
+    match keyword::resolve_op(name) {
+        Some(OpId::Filter | OpId::Find) => {}
+        _ => return None,
+    }
+    let CallArg::Expr(Expr::Path(p)) = args.first()? else {
+        return None;
+    };
+    let fields = if p == "roles" {
+        env.role_fields.clone()
+    } else {
+        match elem_of_path(p, env, locals) {
+            Ty::Record(fields) => fields,
+            _ => return None,
+        }
+    };
+    let mut scope = locals.clone();
+    scope.extend(fields);
+    Some(scope)
+}
+
+// Element type of a query function's list argument, `Unknown` when it is not shaped as a list.
+fn list_elem(ty: Ty) -> Ty {
+    match ty {
+        Ty::List(elem) => *elem,
         _ => Ty::Unknown,
     }
 }

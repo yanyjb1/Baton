@@ -55,6 +55,7 @@ pub enum OpId {
     ToInt,
     ToFloat,
     ToBool,
+    Index,
     // Relation-graph operators (`GRAPH_OPS`).
     Reverse,
     Mutual,
@@ -317,6 +318,13 @@ pub const OPERATORS: &[Keyword] = &[
         "to_bool",
         "显式解析为布尔，失败返回 null",
         OpId::ToBool,
+    ),
+    op_kw(
+        "下标",
+        "index",
+        "index",
+        "首个匹配元素的下标，找不到返回 -1",
+        OpId::Index,
     ),
 ];
 

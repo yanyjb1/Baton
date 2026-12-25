@@ -215,28 +215,63 @@ pub(crate) fn eval_filter_args<H: Host>(
         _ => return Ok(Value::Array(vec![])),
     };
     let mut conds: BTreeMap<String, Value> = BTreeMap::new();
+    let mut preds: Vec<&Expr> = Vec::new();
     for a in args.iter().skip(1) {
-        if let CallArg::Named { key, value } = a {
-            let v = match value {
-                Expr::Path(p) => {
-                    let resolved = read_path(host.cp(), p, scope);
-                    if resolved.is_null() {
-                        Value::String(p.clone())
-                    } else {
-                        resolved
+        match a {
+            CallArg::Named { key, value } => {
+                let v = match value {
+                    Expr::Path(p) => {
+                        let resolved = read_path(host.cp(), p, scope);
+                        if resolved.is_null() {
+                            Value::String(p.clone())
+                        } else {
+                            resolved
+                        }
                     }
-                }
-                other => eval_expr(host, other, scope)?,
-            };
-            conds.insert(key.clone(), v);
+                    other => eval_expr(host, other, scope)?,
+                };
+                conds.insert(key.clone(), v);
+            }
+            CallArg::Expr(e) => preds.push(e),
         }
     }
-    Ok(crate::machine::eval::source::apply_filter(
-        host.cp(),
-        base_name,
-        &conds,
-        scope,
-    ))
+    let mut out = Vec::new();
+    for (props, item) in crate::machine::eval::source::filter_candidates(host.cp(), base_name, scope)
+    {
+        if conds_match(&props, &conds) && preds_match(host, &props, &preds, scope) {
+            out.push(item);
+        }
+    }
+    Ok(Value::Array(out))
+}
+
+fn conds_match(props: &Value, conds: &BTreeMap<String, Value>) -> bool {
+    conds.iter().all(|(k, want)| value_matches(props, k, want))
+}
+
+// One named condition: object fields match by key, else the whole role-name value matches.
+fn value_matches(props: &Value, key: &str, want: &Value) -> bool {
+    match props.as_object() {
+        Some(map) => map.get(key).unwrap_or(&Value::Null) == want,
+        None => props == want,
+    }
+}
+
+// Positional predicates run against a temp scope holding the current entry's fields.
+fn preds_match<H: Host>(host: &mut H, props: &Value, preds: &[&Expr], scope: &Scope) -> bool {
+    if preds.is_empty() {
+        return true;
+    }
+    let Some(obj) = props.as_object() else {
+        return false;
+    };
+    let mut sub = scope.clone();
+    for (k, v) in obj {
+        sub.insert(k.clone(), v.clone());
+    }
+    preds
+        .iter()
+        .all(|e| eval_expr(host, e, &sub).map(|v| truthy(&v)).unwrap_or(false))
 }
 
 pub(crate) fn compare_bin(op: BinOp, lv: &Value, rv: &Value) -> Result<bool, String> {

@@ -22,21 +22,33 @@ struct Branches {
 }
 
 fn infer_set_rhs(
-    s: &crate::score::schema::SetStep,
+    expr: &str,
     env: &TypeEnv,
     locals: &BTreeMap<String, Ty>,
     loc: &str,
     errors: &mut Vec<String>,
 ) -> Ty {
-    if let Some(expr) = &s.算 {
-        parse_expr(expr)
-            .map(|ast| infer_expr(&ast, env, locals, loc, errors))
-            .unwrap_or(Ty::Unknown)
-    } else {
-        s.值
-            .as_ref()
-            .map(|v| infer_data_json_env(v, env, locals, errors))
-            .unwrap_or(Ty::Null)
+    parse_expr(expr)
+        .map(|ast| infer_expr(&ast, env, locals, loc, errors))
+        .unwrap_or(Ty::Unknown)
+}
+
+// Bind one assignment target from a set: local, recorded field write, or ranged-field value check.
+fn bind_set_target(
+    env: &mut TypeEnv,
+    locals: &mut BTreeMap<String, Ty>,
+    collect: bool,
+    loc: &str,
+    target: &str,
+    ty: Ty,
+    errors: &mut Vec<String>,
+) {
+    if is_local(target) {
+        locals.insert(target.to_string(), ty);
+    } else if collect {
+        env.record_write(target, ty);
+    } else if env.is_ranged_path(target) {
+        check_ranged_value(loc, target, &ty, errors);
     }
 }
 
@@ -104,13 +116,20 @@ fn visit_step(
     };
     match step {
         Step::设(s) => {
-            let ty = infer_set_rhs(s, env, locals, report_loc, errors);
-            if is_local(&s.目标) {
-                locals.insert(s.目标.clone(), ty);
-            } else if collect {
-                env.record_write(&s.目标, ty);
-            } else if env.is_ranged_path(&s.目标) {
-                check_ranged_value(loc, &s.目标, &ty, errors);
+            let expr = s.算.as_deref().unwrap_or("null");
+            let ty = infer_set_rhs(expr, env, locals, report_loc, errors);
+            let targets = crate::score::syntax::expr::parse_specs(&s.目标);
+            if targets.len() <= 1 {
+                let target = targets.first().map(String::as_str).unwrap_or(&s.目标);
+                bind_set_target(env, locals, collect, loc, target, ty, errors);
+            } else {
+                let elem = match &ty {
+                    Ty::List(inner) => (**inner).clone(),
+                    _ => Ty::Unknown,
+                };
+                for target in &targets {
+                    bind_set_target(env, locals, collect, loc, target, elem.clone(), errors);
+                }
             }
         }
         Step::加入(s) if collect => {

@@ -29,6 +29,7 @@ pub fn call_op(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
         | OpId::Default
         | OpId::ToInt
         | OpId::ToFloat
+        | OpId::Index
         | OpId::ToBool => builtin::call_builtin(op, args, rng),
         OpId::Reverse
         | OpId::Mutual

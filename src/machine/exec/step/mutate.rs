@@ -11,6 +11,7 @@ use crate::machine::exec::step::func::{eval_expr_str_mut_score, exec_func_call_s
 use crate::machine::ops::value::{as_num, str_list};
 use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::schema::{NewRecordStep, Score, Step};
+use crate::score::syntax::expr::parse_specs;
 
 // One actual edge addition or removal emitted to events.jsonl without entering checkpoint state.
 #[derive(Debug, Clone)]
@@ -121,16 +122,42 @@ fn exec_set(
     scope: &mut Scope,
     rel_log: &mut Vec<RelationDelta>,
 ) -> Result<(), String> {
-    let val = if let Some(expr) = &s.算 {
-        eval_expr_str_mut_score(score, cp, expr, scope, rel_log)?
-    } else {
-        s.值
-            .as_ref()
-            .map(|v| resolve_data_value(cp, v, scope))
-            .unwrap_or(Value::Null)
-    };
-    let segs = segments(cp, &s.目标, scope);
-    if is_rel_path(&s.目标) {
+    let expr = s.算.as_deref().unwrap_or("null");
+    let val = eval_expr_str_mut_score(score, cp, expr, scope, rel_log)?;
+    let targets = parse_specs(&s.目标);
+    if targets.len() <= 1 {
+        let target = targets.first().map(String::as_str).unwrap_or(&s.目标);
+        assign(score, cp, target, val, scope, rel_log);
+        return Ok(());
+    }
+    let items = val
+        .as_array()
+        .ok_or_else(|| format!("多值解构 `{}` 的右值必须是数组", s.目标))?;
+    if items.len() < targets.len() {
+        return Err(format!(
+            "多值解构 `{}` 需要至少 {} 个元素，实际为 {}",
+            s.目标,
+            targets.len(),
+            items.len()
+        ));
+    }
+    for (target, v) in targets.iter().zip(items.iter()) {
+        assign(score, cp, target, v.clone(), scope, rel_log);
+    }
+    Ok(())
+}
+
+// Write one resolved value to one assignment target, emitting relation deltas for relation paths.
+fn assign(
+    score: &Score,
+    cp: &mut Checkpoint,
+    target: &str,
+    val: Value,
+    scope: &mut Scope,
+    rel_log: &mut Vec<RelationDelta>,
+) {
+    let segs = segments(cp, target, scope);
+    if is_rel_path(target) {
         if segs.len() == 2 {
             diff_rel_graph(cp, &segs[1], &val, rel_log);
         } else if segs.len() == 3 {
@@ -144,8 +171,7 @@ fn exec_set(
             diff_adj(&segs[1], &segs[2], old_tos, &new_tos, rel_log);
         }
     }
-    write_path(score, cp, &s.目标, val, scope);
-    Ok(())
+    write_path(score, cp, target, val, scope);
 }
 
 fn exec_push(

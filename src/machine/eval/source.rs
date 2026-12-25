@@ -1,7 +1,5 @@
 // String and source evaluation: call sugar over the operator layer, plus expression expansion used by
 // templates, data positions, and collection sources. Reads the state, computes.
-use std::collections::BTreeMap;
-
 use serde_json::{json, Value};
 
 use crate::machine::eval::expr::{eval_expr, parse_expr, Host, Pure};
@@ -136,33 +134,24 @@ fn source_items(base: Value, inject_id: bool) -> Vec<Value> {
     }
 }
 
-// The one `筛选` core: role names when base is `roles`, otherwise items of the named namespace filtered by resolved conds.
-pub fn apply_filter(
+// Enumerate `筛选` candidates as `(props, item)`: bare role names paired with role props when base is
+// `roles`, otherwise namespace items used as both props and item.
+pub(crate) fn filter_candidates(
     cp: &Checkpoint,
     base_name: &str,
-    conds: &BTreeMap<String, Value>,
     scope: &Scope,
-) -> Value {
+) -> Vec<(Value, Value)> {
     if base_name == "roles" {
-        let out: Vec<Value> = cp
-            .ordered_roles()
+        cp.ordered_roles()
             .into_iter()
-            .filter(|n| {
-                cp.roles
-                    .get(n)
-                    .is_some_and(|props| conds_match(props, conds))
-            })
-            .map(|n| json!(n))
-            .collect();
-        return Value::Array(out);
+            .filter_map(|n| cp.roles.get(&n).cloned().map(|props| (props, json!(n))))
+            .collect()
+    } else {
+        source_items(read_path(cp, base_name, scope), true)
+            .into_iter()
+            .map(|item| (item.clone(), item))
+            .collect()
     }
-    let items = source_items(read_path(cp, base_name, scope), true);
-    Value::Array(
-        items
-            .into_iter()
-            .filter(|item| conds_match(item, conds))
-            .collect(),
-    )
 }
 
 // Expand a source expression through `host` into a flat item list.
@@ -187,8 +176,3 @@ pub fn resolve_source_read(cp: &Checkpoint, src: &str, scope: &Scope) -> Vec<Val
     eval_source(&mut Pure { cp, rng: &mut rng }, src, scope)
 }
 
-fn conds_match(props: &Value, conds: &BTreeMap<String, Value>) -> bool {
-    conds
-        .iter()
-        .all(|(k, want)| props.get(k).unwrap_or(&Value::Null) == want)
-}

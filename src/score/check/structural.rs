@@ -134,16 +134,10 @@ pub fn check_score(score: &Score) -> Vec<String> {
 fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String>) {
     step::walk(steps, ctx, &mut |step, loc| match step {
         Step::设(s) => {
-            if s.值.is_none() && s.算.is_none() {
-                errors.push(format!("{loc}: `设` 必须提供 `算` 或 `值`"));
-            }
             if let Some(expr) = &s.算 {
                 if let Err(e) = parse_expr(expr) {
                     errors.push(format!("{loc}: 算式 `{expr}` 语法错误: {e}"));
                 }
-            }
-            if let Some(v) = &s.值 {
-                check_inline_rng(loc, v, errors);
             }
         }
         Step::加入(s) => check_inline_rng(loc, &s.值, errors),

@@ -93,6 +93,14 @@ pub fn call_builtin(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
         OpId::ToInt => to_int(args.first()),
         OpId::ToFloat => to_float(args.first()),
         OpId::ToBool => to_bool(args.first()),
+        OpId::Index => {
+            let target = args.get(1).cloned().unwrap_or(Value::Null);
+            let pos = args
+                .first()
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.iter().position(|x| *x == target));
+            json!(pos.map(|i| i as i64).unwrap_or(-1))
+        }
         _ => Value::Null,
     }
 }

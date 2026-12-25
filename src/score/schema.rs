@@ -129,11 +129,12 @@ impl<'de> Deserialize<'de> for Step {
                         })?;
                     Ok(Step::设(SetStep {
                         目标: lhs.to_string(),
-                        值: None,
                         算: Some(rhs.to_string()),
                     }))
                 } else {
-                    Ok(Step::设(serde_json::from_value(v.clone()).map_err(err)?))
+                    Err(serde::de::Error::custom(
+                        "`设` 格式应为 `目标 = 表达式` 字符串",
+                    ))
                 }
             }
             "遍历" => {
@@ -205,8 +206,6 @@ impl<'de> Deserialize<'de> for Step {
 pub struct SetStep {
     #[serde(alias = "target")]
     pub 目标: String,
-    #[serde(default, alias = "value")]
-    pub 值: Option<Value>,
     #[serde(default, alias = "expr")]
     pub 算: Option<String>,
 }
