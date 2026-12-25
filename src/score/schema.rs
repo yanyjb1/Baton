@@ -2,9 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-use crate::score::syntax::expr::{parse_literal, split_args};
-
 // Top-level `.score.yml` specification with three reviewable layers: static data, functions, and flow.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Score {
@@ -158,7 +155,7 @@ impl<'de> Deserialize<'de> for Step {
                 };
                 let steps: Vec<Step> = serde_json::from_value(body.clone()).map_err(err)?;
                 Ok(Step::遍历(EachStep {
-                    来源: parse_source_str(src.trim()),
+                    来源: src.trim().to_string(),
                     记为: Some(bind.trim().to_string()),
                     步骤: steps,
                 }))
@@ -283,30 +280,17 @@ pub struct RepeatStep {
 #[serde(deny_unknown_fields)]
 pub struct EachStep {
     #[serde(alias = "source")]
-    pub 来源: SourceExpr,
+    pub 来源: String,
     #[serde(default, alias = "bind")]
     pub 记为: Option<String>,
     #[serde(alias = "steps")]
     pub 步骤: Vec<Step>,
 }
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum SourceExpr {
-    Filter {
-        #[serde(alias = "filter")]
-        筛选: String,
-        #[serde(default, alias = "where", alias = "condition")]
-        条件: BTreeMap<String, Value>,
-    },
-    Path(String),
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WakeStep {
     #[serde(alias = "targets")]
-    pub 对象: SourceExpr,
+    pub 对象: String,
     #[serde(alias = "template", alias = "sheet")]
     pub 模板: String,
     #[serde(default, alias = "order")]
@@ -332,7 +316,7 @@ fn default_all() -> String {
 #[serde(deny_unknown_fields)]
 pub struct ProbeStep {
     #[serde(alias = "targets")]
-    pub 对象: SourceExpr,
+    pub 对象: String,
     #[serde(alias = "prompt")]
     pub 话术: String,
     #[serde(default = "default_one", alias = "times")]
@@ -374,6 +358,16 @@ impl Score {
         let score: Self = serde_yaml::from_str(text)?;
         Ok(score)
     }
+
+    // One of the three static field maps (`角色` / `回合` / `物`) by canonical section name.
+    pub fn section_map(&self, section: &str) -> Option<&BTreeMap<String, Value>> {
+        match section {
+            "角色" => Some(&self.role),
+            "回合" => Some(&self.round),
+            "物" => Some(&self.objects),
+            _ => None,
+        }
+    }
 }
 
 // Canonical lifecycle trigger parsed from a `{ 默认: <value>, 重置: <trigger> }` declaration.
@@ -387,39 +381,170 @@ pub enum ResetTrigger {
     },
 }
 
-// Declared default of a static field: unwraps `{ 默认, 重置 }`, leaving plain values untouched.
+// Declared default of a static field: unwraps a field declaration, leaving plain values untouched.
 pub fn field_default(v: &Value) -> &Value {
-    parse_reset_decl(v)
-        .and_then(|r| r.ok())
-        .map(|(d, _)| d)
+    parse_field_decl(v)
+        .and_then(|d| d.ok())
+        .map(|d| d.default)
         .unwrap_or(v)
 }
 
-// Recognize a `{ 默认, 重置 }` declaration; `Err` names a malformed one, `None` a plain value.
-pub fn parse_reset_decl(v: &Value) -> Option<Result<(&Value, &str), String>> {
+// Declared numeric range of a static field, if its declaration carries `范围`.
+pub fn field_range(v: &Value) -> Option<FieldRange> {
+    parse_field_decl(v)?.ok()?.range
+}
+
+// Initial runtime value of a static field: its default, clamped to its declared range.
+pub fn field_initial(v: &Value) -> Value {
+    match parse_field_decl(v) {
+        Some(Ok(decl)) => decl.initial(),
+        _ => v.clone(),
+    }
+}
+
+// Clamp a value written to a named static field into its declared `范围`, when it has one.
+pub fn clamp_field(score: &Score, section: &str, field: &str, value: Value) -> Value {
+    match score
+        .section_map(section)
+        .and_then(|m| m.get(field))
+        .and_then(field_range)
+    {
+        Some(range) => range.clamp(&value),
+        None => value,
+    }
+}
+
+// One static-field declaration supporting `默认`, optional `重置`, and optional `范围`.
+#[derive(Debug, Clone)]
+pub struct FieldDecl<'a> {
+    pub default: &'a Value,
+    pub reset: Option<&'a str>,
+    pub range: Option<FieldRange>,
+}
+
+impl FieldDecl<'_> {
+    // Initial runtime value of this declaration: its default, clamped into the declared range.
+    pub fn initial(&self) -> Value {
+        match self.range {
+            Some(r) => r.clamp(self.default),
+            None => self.default.clone(),
+        }
+    }
+}
+
+// Inclusive numeric bounds parsed from `范围: [min, max]`; either end may be null.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FieldRange {
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+impl FieldRange {
+    // Clamp numeric values into the interval; non-numeric values pass through untouched.
+    pub fn clamp(&self, v: &Value) -> Value {
+        let Some(n) = v.as_f64() else {
+            return v.clone();
+        };
+        let mut x = n;
+        if let Some(lo) = self.min {
+            if x < lo {
+                x = lo;
+            }
+        }
+        if let Some(hi) = self.max {
+            if x > hi {
+                x = hi;
+            }
+        }
+        if x == n {
+            return v.clone();
+        }
+        if x.fract() == 0.0 && x >= i64::MIN as f64 && x <= i64::MAX as f64 {
+            Value::from(x as i64)
+        } else {
+            Value::from(x)
+        }
+    }
+}
+
+const DECL_KEYS: [&str; 6] = ["默认", "default", "重置", "reset", "范围", "range"];
+
+// Recognize a `{ 默认, 重置, 范围 }` declaration; `Err` names a malformed one, `None` a plain value.
+pub fn parse_field_decl(v: &Value) -> Option<Result<FieldDecl<'_>, String>> {
     let map = v.as_object()?;
-    let names_decl = ["默认", "default", "重置", "reset"]
-        .iter()
-        .any(|k| map.contains_key(*k));
-    if !names_decl {
+    if !DECL_KEYS.iter().any(|k| map.contains_key(*k)) {
         return None;
     }
-    if map.len() != 2 {
-        return Some(Err(format!(
-            "字段声明只能包含 `默认` 与 `重置` 两个键，实际有 {} 个",
-            map.len()
-        )));
+    for k in map.keys() {
+        if !DECL_KEYS.contains(&k.as_str()) {
+            return Some(Err(format!(
+                "字段声明只能包含 `默认`、`重置`、`范围`，发现未知键 `{k}`"
+            )));
+        }
     }
-    let Some(default_val) = map.get("默认").or_else(|| map.get("default")) else {
-        return Some(Err("字段声明缺少 `默认`".to_string()));
+    let pick = |zh: &str, en: &str| -> Result<Option<&Value>, String> {
+        match (map.get(zh), map.get(en)) {
+            (Some(_), Some(_)) => Err(format!("字段声明同时写了 `{zh}` 和 `{en}`")),
+            (Some(v), _) | (_, Some(v)) => Ok(Some(v)),
+            _ => Ok(None),
+        }
     };
-    let Some(reset_on) = map.get("重置").or_else(|| map.get("reset")) else {
-        return Some(Err("字段声明缺少 `重置`".to_string()));
+    let default = match pick("默认", "default") {
+        Ok(Some(v)) => v,
+        Ok(None) => return Some(Err("字段声明缺少 `默认`".to_string())),
+        Err(e) => return Some(Err(e)),
     };
-    let Some(on) = reset_on.as_str() else {
-        return Some(Err("`重置` 必须是字符串".to_string()));
+    let reset = match pick("重置", "reset") {
+        Ok(Some(v)) => match v.as_str() {
+            Some(s) => Some(s),
+            None => return Some(Err("`重置` 必须是字符串".to_string())),
+        },
+        Ok(None) => None,
+        Err(e) => return Some(Err(e)),
     };
-    Some(Ok((default_val, on)))
+    let range = match pick("范围", "range") {
+        Ok(Some(v)) => match parse_field_range(v) {
+            Ok(r) => Some(r),
+            Err(e) => return Some(Err(e)),
+        },
+        Ok(None) => None,
+        Err(e) => return Some(Err(e)),
+    };
+    Some(Ok(FieldDecl {
+        default,
+        reset,
+        range,
+    }))
+}
+
+fn parse_field_range(v: &Value) -> Result<FieldRange, String> {
+    let arr = v
+        .as_array()
+        .ok_or_else(|| "`范围` 必须是长度为 2 的数组 `[下限, 上限]`".to_string())?;
+    if arr.len() != 2 {
+        return Err(format!(
+            "`范围` 必须是长度为 2 的数组 `[下限, 上限]`，实际长度为 {}",
+            arr.len()
+        ));
+    }
+    let endpoint = |idx: usize, label: &str| -> Result<Option<f64>, String> {
+        match &arr[idx] {
+            Value::Null => Ok(None),
+            Value::Number(n) => n
+                .as_f64()
+                .map(Some)
+                .ok_or_else(|| format!("`范围` {label}必须是有限数字或 null")),
+            _ => Err(format!("`范围` {label}必须是数字或 null")),
+        }
+    };
+    let min = endpoint(0, "下限")?;
+    let max = endpoint(1, "上限")?;
+    if let (Some(lo), Some(hi)) = (min, max) {
+        if lo > hi {
+            return Err(format!("`范围` 下限 {lo} 不能大于上限 {hi}"));
+        }
+    }
+    Ok(FieldRange { min, max })
 }
 
 // Parse a reset trigger string into `Wake`, `Round`, or a canonical `Field` (`回合`/`物`/`角色` + field).
@@ -450,29 +575,4 @@ pub fn parse_reset_trigger(on: &str) -> Option<ResetTrigger> {
         section,
         field: field.to_string(),
     })
-}
-
-// Parse a template source expression (`筛选(base, k = v, ...)` or a bare path/call) into SourceExpr.
-pub fn parse_source_str(s: &str) -> SourceExpr {
-    let s = s.trim();
-    let filter_body = s
-        .strip_prefix("筛选(")
-        .or_else(|| s.strip_prefix("filter("))
-        .and_then(|x| x.strip_suffix(')'));
-    if let Some(inner) = filter_body {
-        let parts = split_args(inner);
-        let base = parts.first().map(|p| p.trim()).unwrap_or("").to_string();
-        let mut conds = BTreeMap::new();
-        for pair in parts.iter().skip(1) {
-            if let Some((k, v)) = pair.split_once('=') {
-                conds.insert(k.trim().to_string(), parse_literal(v.trim()));
-            }
-        }
-        SourceExpr::Filter {
-            筛选: base,
-            条件: conds,
-        }
-    } else {
-        SourceExpr::Path(s.to_string())
-    }
 }

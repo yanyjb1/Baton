@@ -109,6 +109,8 @@ fn visit_step(
                 locals.insert(s.目标.clone(), ty);
             } else if collect {
                 env.record_write(&s.目标, ty);
+            } else if env.is_ranged_path(&s.目标) {
+                check_ranged_value(loc, &s.目标, &ty, errors);
             }
         }
         Step::加入(s) if collect => {
@@ -141,6 +143,12 @@ fn visit_step(
         Step::遍历(s) => {
             let elem = infer_source_elem(&s.来源, env, locals, report_loc, errors);
             branches.body = loop_locals(&same, s.记为.as_ref(), elem);
+        }
+        Step::唤醒(w) if !collect => {
+            let _ = infer_source_elem(&w.对象, env, locals, loc, errors);
+        }
+        Step::探针(p) if !collect => {
+            let _ = infer_source_elem(&p.对象, env, locals, loc, errors);
         }
         Step::重复(_) => {
             branches.body = loop_locals(&same, None, Ty::Unknown);
@@ -195,7 +203,37 @@ fn visit_step(
         }
         _ => {}
     }
+    if !collect {
+        check_ranged_push_remove(step, env, loc, errors);
+    }
     branches
+}
+
+fn check_ranged_push_remove(step: &Step, env: &TypeEnv, loc: &str, errors: &mut Vec<String>) {
+    match step {
+        Step::加入(s) if !is_local(&s.目标) && env.is_ranged_path(&s.目标) => {
+            errors.push(format!(
+                "{loc}: 字段 `{}` 声明了 `范围`，不能加入列表元素",
+                s.目标
+            ));
+        }
+        Step::移除(s) if !is_local(&s.目标) && env.is_ranged_path(&s.目标) => {
+            errors.push(format!(
+                "{loc}: 字段 `{}` 声明了 `范围`，不能移除列表元素",
+                s.目标
+            ));
+        }
+        _ => {}
+    }
+}
+
+fn check_ranged_value(loc: &str, target: &str, ty: &Ty, errors: &mut Vec<String>) {
+    if !matches!(ty, Ty::Unknown | Ty::Int | Ty::Float) {
+        errors.push(format!(
+            "{loc}: 字段 `{target}` 声明了 `范围`，只能写入数字，实际为 `{}`",
+            ty.display()
+        ));
+    }
 }
 
 pub(super) fn collect_env_steps(

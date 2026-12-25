@@ -20,7 +20,7 @@ use crate::machine::state::checkpoint::{
     LoopState, PendingRetry, PendingWake,
 };
 use crate::score::ast::step::Branch;
-use crate::score::schema::{Score, Step, TemplateSpec, WakeStep};
+use crate::score::schema::{clamp_field, Score, Step, TemplateSpec, WakeStep};
 use crate::score::syntax::brace;
 
 // Advance from the current frame. Returns either a terminal call, or one log surfaced for the host.
@@ -272,6 +272,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 let old_round = cp.round_vars.clone();
                 cp.round_vars = unwrap_default_map(&score.round);
                 for (k, v) in carried {
+                    let v = clamp_field(score, "回合", &k, v);
                     cp.round_vars.insert(k, v);
                 }
                 reset_on_round_advance(score, cp, &old_round);
@@ -370,27 +371,19 @@ fn write_back_locals(parent: &mut Frame, child: &Frame, loop_bind: Option<&str>)
 // Expand `{{动作.NAME}}` menus, then render each target's prompt from the template body.
 fn build_wake_args(
     score: &Score,
-    cp: &Checkpoint,
+    cp: &mut Checkpoint,
     w: &WakeStep,
     scope: &BTreeMap<String, Value>,
 ) -> (BTreeMap<String, String>, Vec<String>) {
     let mut out = BTreeMap::new();
-    let mut ordered = Vec::new();
     let Some(tpl) = score.templates.get(&w.模板) else {
-        return (out, ordered);
+        return (out, Vec::new());
     };
     let targets = resolve_source(cp, &w.对象, scope);
-    let target_set: HashSet<&str> = targets.iter().filter_map(Value::as_str).collect();
-    // Follow the roster order received from `start.roles`.
-    let mut seen = HashSet::with_capacity(target_set.len());
-    let roster = cp.ordered_roles();
-    let roster_set: HashSet<&str> = roster.iter().map(String::as_str).collect();
-    let extra = targets
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|t| !roster_set.contains(t) && cp.roles.contains_key(*t));
-    for name in roster.iter().map(String::as_str).chain(extra) {
-        if !target_set.contains(name) || !seen.insert(name) {
+    let mut seen = HashSet::with_capacity(targets.len());
+    let mut ordered = Vec::new();
+    for name in targets.iter().filter_map(Value::as_str) {
+        if !cp.roles.contains_key(name) || !seen.insert(name) {
             continue;
         }
         render_wake_for(name, score, cp, tpl, scope, &mut out);

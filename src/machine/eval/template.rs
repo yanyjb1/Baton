@@ -5,10 +5,10 @@ use serde_json::{json, Value};
 
 use crate::machine::eval::expr::{eval_expr_str, truthy};
 use crate::machine::eval::path::read_path;
-use crate::machine::eval::source::{eval_call, resolve_source, resolve_value, Scope};
+use crate::machine::eval::source::{eval_call, resolve_source_read, resolve_value, Scope};
 use crate::machine::ops::value::value_to_display;
 use crate::machine::state::checkpoint::Checkpoint;
-use crate::score::schema::{parse_source_str, TemplateSpec};
+use crate::score::schema::TemplateSpec;
 use crate::score::syntax::brace;
 use crate::score::syntax::expr::split_args;
 use crate::score::syntax::template::{parse, Node};
@@ -71,7 +71,7 @@ fn render_nodes(
                 out.push_str(&render_nodes(templates, cp, branch, scope, depth));
             }
             Node::Each { source, bind, body } => {
-                let items = resolve_source(cp, &parse_source_str(source), scope);
+                let items = resolve_source_read(cp, source, scope);
                 for (i, item) in items.into_iter().enumerate() {
                     let mut inner = scope.clone();
                     inner.insert("序号".to_string(), json!(i));

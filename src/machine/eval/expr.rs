@@ -236,7 +236,6 @@ pub(crate) fn eval_filter_args<H: Host>(
         base_name,
         &conds,
         scope,
-        true,
     ))
 }
 

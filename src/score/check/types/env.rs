@@ -1,7 +1,7 @@
 // The global type environment assembled from a score's static sections, plus accumulation of writes from flows.
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::score::schema::{field_default, Score};
+use crate::score::schema::{field_default, field_range, Score};
 use crate::score::syntax::lexicon::{namespace_root, ROLE_FIELDS};
 use crate::score::syntax::path::static_field;
 use crate::score::syntax::slot::{parse_format_slots, SlotKind};
@@ -19,6 +19,7 @@ pub(super) struct TypeEnv {
     pub(super) relations: BTreeSet<String>,
     pub(super) action_slots: BTreeMap<String, BTreeMap<String, Ty>>,
     pub(super) func_params: BTreeMap<String, Vec<String>>,
+    pub(super) ranged: BTreeSet<String>,
 }
 
 impl TypeEnv {
@@ -51,6 +52,7 @@ impl TypeEnv {
             .map(|(k, v)| (k.clone(), super::value::infer_object_root(field_default(v))))
             .collect();
         let relations = score.relations.keys().cloned().collect();
+        let ranged = collect_ranged(score);
 
         let mut action_slots = BTreeMap::new();
         for (name, spec) in &score.actions {
@@ -80,8 +82,18 @@ impl TypeEnv {
             relations,
             action_slots,
             func_params,
+            ranged,
         };
         (env, errors)
+    }
+
+    pub(super) fn is_ranged_path(&self, path: &str) -> bool {
+        let segs = static_segs(path);
+        let Some(target) = static_field(&segs) else {
+            return false;
+        };
+        self.ranged
+            .contains(&format!("{}.{}", target.section, target.field))
     }
 
     // Field table and key that a static-section write path refines.
@@ -205,4 +217,19 @@ fn join_record(cur: Ty, entry_ty: &Ty) -> Ty {
             .or_insert_with(|| fv.clone());
     }
     Ty::Dict(Box::new(Ty::Record(merged)))
+}
+
+fn collect_ranged(score: &Score) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for section in ["角色", "回合", "物"] {
+        let Some(map) = score.section_map(section) else {
+            continue;
+        };
+        for (field, val) in map {
+            if field_range(val).is_some() {
+                out.insert(format!("{section}.{field}"));
+            }
+        }
+    }
+    out
 }

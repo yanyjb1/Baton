@@ -1,7 +1,4 @@
 // Expression tokenizer plus low-level source splitters (assignment, call args, bare literals).
-
-use serde_json::Value;
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Tok {
     LParen,
@@ -97,18 +94,6 @@ pub fn split_args(s: &str) -> Vec<&str> {
     }
     out.push(&s[start..]);
     out
-}
-
-// Parse a bare scalar into a JSON literal: 是/true, 否/false, integer, else the raw string.
-pub fn parse_literal(s: &str) -> Value {
-    match s {
-        "是" | "true" => Value::Bool(true),
-        "否" | "false" => Value::Bool(false),
-        _ => s
-            .parse::<i64>()
-            .map(Value::from)
-            .unwrap_or_else(|_| Value::String(s.to_string())),
-    }
 }
 
 // Characters that terminate an identifier token.

@@ -1,15 +1,15 @@
-// String and source evaluation: call sugar over the operator layer, plus `筛选` and source
-// expression expansion used by templates and data positions. Reads the state, computes.
+// String and source evaluation: call sugar over the operator layer, plus expression expansion used by
+// templates, data positions, and collection sources. Reads the state, computes.
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
-use crate::machine::eval::expr::{eval_expr, parse_expr, Pure};
+use crate::machine::eval::expr::{eval_expr, parse_expr, Host, Pure};
 use crate::machine::eval::path::read_path;
 pub use crate::machine::eval::path::Scope;
+use crate::machine::ops::rng::Rng;
 use crate::machine::ops::value::value_to_display;
 use crate::machine::state::checkpoint::Checkpoint;
-use crate::score::schema::SourceExpr;
 use crate::score::syntax::brace;
 
 // Evaluate a `函数(参数, ...)` call through the shared expression evaluator; None when not a call.
@@ -24,6 +24,25 @@ pub fn eval_call(cp: &Checkpoint, text: &str, scope: &Scope) -> Option<Value> {
     let mut rng = cp.rng.clone();
     let mut host = Pure { cp, rng: &mut rng };
     eval_expr(&mut host, &ast, scope).ok()
+}
+
+// Source-step host whose operators advance the real checkpoint RNG.
+struct SourceHost<'a> {
+    cp: &'a mut Checkpoint,
+}
+
+impl Host for SourceHost<'_> {
+    fn cp(&self) -> &Checkpoint {
+        self.cp
+    }
+
+    fn rng(&mut self) -> &mut Rng {
+        &mut self.cp.rng
+    }
+
+    fn call_func(&mut self, _: &str, _: &[Value]) -> Option<Result<Value, String>> {
+        None
+    }
 }
 
 // Apply `on_string` to every string leaf of a JSON value, rebuilding arrays and objects.
@@ -123,7 +142,6 @@ pub fn apply_filter(
     base_name: &str,
     conds: &BTreeMap<String, Value>,
     scope: &Scope,
-    inject_id: bool,
 ) -> Value {
     if base_name == "roles" {
         let out: Vec<Value> = cp
@@ -138,7 +156,7 @@ pub fn apply_filter(
             .collect();
         return Value::Array(out);
     }
-    let items = source_items(read_path(cp, base_name, scope), inject_id);
+    let items = source_items(read_path(cp, base_name, scope), true);
     Value::Array(
         items
             .into_iter()
@@ -147,30 +165,26 @@ pub fn apply_filter(
     )
 }
 
-// Expand a source expression into a list of items for `遍历` / `唤醒` / `探针`.
-pub fn resolve_source(cp: &Checkpoint, src: &SourceExpr, scope: &Scope) -> Vec<Value> {
-    match src {
-        SourceExpr::Path(p) => {
-            if let Some(v) = eval_call(cp, p, scope) {
-                return v.as_array().cloned().unwrap_or_default();
-            }
-            if p == "roles" {
-                cp.role_order.iter().map(|k| json!(k)).collect()
-            } else {
-                source_items(read_path(cp, p, scope), false)
-            }
-        }
-        SourceExpr::Filter { 筛选, 条件 } => {
-            let resolved: BTreeMap<String, Value> = 条件
-                .iter()
-                .map(|(k, v)| (k.clone(), resolve_value(cp, v, scope)))
-                .collect();
-            apply_filter(cp, 筛选, &resolved, scope, false)
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-        }
+// Expand a source expression through `host` into a flat item list.
+fn eval_source<H: Host>(host: &mut H, src: &str, scope: &Scope) -> Vec<Value> {
+    let Ok(ast) = parse_expr(src.trim()) else {
+        return Vec::new();
+    };
+    match eval_expr(host, &ast, scope) {
+        Ok(v) => source_items(v, false),
+        Err(_) => Vec::new(),
     }
+}
+
+// Expand a source expression into a list of items for `遍历` / `唤醒` / `探针`; operators advance the real RNG.
+pub fn resolve_source(cp: &mut Checkpoint, src: &str, scope: &Scope) -> Vec<Value> {
+    eval_source(&mut SourceHost { cp }, src, scope)
+}
+
+// Read-only source expansion for templates: keeps RNG frozen.
+pub fn resolve_source_read(cp: &Checkpoint, src: &str, scope: &Scope) -> Vec<Value> {
+    let mut rng = cp.rng.clone();
+    eval_source(&mut Pure { cp, rng: &mut rng }, src, scope)
 }
 
 fn conds_match(props: &Value, conds: &BTreeMap<String, Value>) -> bool {

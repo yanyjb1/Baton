@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::score::ast::step;
 use crate::score::check::types::{typecheck_score, TypeReport};
 use crate::score::schema::{
-    parse_reset_decl, parse_reset_trigger, Cond, ResetTrigger, Score, Step,
+    parse_field_decl, parse_reset_trigger, Cond, ResetTrigger, Score, Step,
 };
 use crate::score::syntax::brace;
 use crate::score::syntax::expr::{collect_expr_calls, parse_call, parse_expr};
@@ -35,36 +35,48 @@ pub fn check_score(score: &Score) -> Vec<String> {
         ("物", &score.objects),
     ] {
         for (field, val) in map {
-            let Some(decl) = parse_reset_decl(val) else {
+            let Some(decl) = parse_field_decl(val) else {
                 continue;
             };
-            let (_, on) = match decl {
+            let decl = match decl {
                 Ok(parsed) => parsed,
                 Err(msg) => {
                     errors.push(format!("{section}.{field} 声明无效：{msg}"));
                     continue;
                 }
             };
-            let Some(trigger) = parse_reset_trigger(on) else {
-                errors.push(format!(
-                    "{section}.{field}.重置 取值 `{on}` 无效：仅支持 `唤醒`、`推进回合` 或 `回合.<字段>` / `物.<字段>` / `角色.<字段>`"
-                ));
-                continue;
-            };
-            if let ResetTrigger::Field {
-                section: target,
-                field: target_field,
-            } = &trigger
-            {
-                let declared = match *target {
-                    "角色" => score.role.contains_key(target_field),
-                    "回合" => score.round.contains_key(target_field),
-                    _ => score.objects.contains_key(target_field),
+            if decl.range.is_some() {
+                let ok = match decl.default {
+                    Value::Null => true,
+                    Value::Number(_) => true,
+                    _ => false,
                 };
-                if !declared {
+                if !ok {
                     errors.push(format!(
-                        "{section}.{field}.重置 引用了未声明的 {target}.{target_field}"
+                        "{section}.{field} 声明了 `范围`，但 `默认` 不是数字或 null"
                     ));
+                }
+            }
+            if let Some(on) = decl.reset {
+                let Some(trigger) = parse_reset_trigger(on) else {
+                    errors.push(format!(
+                        "{section}.{field}.重置 取值 `{on}` 无效：仅支持 `唤醒`、`推进回合` 或 `回合.<字段>` / `物.<字段>` / `角色.<字段>`"
+                    ));
+                    continue;
+                };
+                if let ResetTrigger::Field {
+                    section: target,
+                    field: target_field,
+                } = &trigger
+                {
+                    let declared = score
+                        .section_map(target)
+                        .is_some_and(|m| m.contains_key(target_field));
+                    if !declared {
+                        errors.push(format!(
+                            "{section}.{field}.重置 引用了未声明的 {target}.{target_field}"
+                        ));
+                    }
                 }
             }
         }
@@ -80,7 +92,8 @@ pub fn check_score(score: &Score) -> Vec<String> {
             }
         }
         check_template_blocks(tpl_name, &tpl.唱词, &mut errors);
-        check_template_inline_rng(tpl_name, &tpl.唱词, &mut errors);
+        let tpl_loc = format!("模板 `{tpl_name}`");
+        check_inline_string(&tpl_loc, &tpl.唱词, &mut errors);
     }
 
     for (func_name, func) in &score.funcs {
@@ -158,6 +171,7 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
             }
         }
         Step::重复(s) => {
+            check_inline_rng(loc, &s.次数, errors);
             if let Some(n) = s.次数.as_i64() {
                 if n < 0 {
                     errors.push(format!("{loc}: `重复.次数` 不能为负数"));
@@ -176,6 +190,8 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
             }
         }
         Step::说(s) => {
+            check_inline_string(loc, &s.对象, errors);
+            check_inline_string(loc, &s.内容, errors);
             if s.对象.trim().is_empty() {
                 errors.push(format!("{loc}: `说.对象` 不能为空"));
             }
@@ -184,6 +200,7 @@ fn check_steps(ctx: &str, steps: &[Step], score: &Score, errors: &mut Vec<String
             }
         }
         Step::探针(p) => {
+            check_inline_string(loc, &p.话术, errors);
             if p.次数 == 0 {
                 errors.push(format!("{loc}: `探针.次数` 必须 >= 1"));
             }
@@ -223,66 +240,60 @@ fn check_template_blocks(name: &str, body: &str, errors: &mut Vec<String>) {
     }
 }
 
+// Report every RNG operator called inside one expression string, using `loc` as the message prefix.
+fn check_rng_ops(loc: &str, expr_str: &str, errors: &mut Vec<String>) {
+    let Ok(ast) = parse_expr(expr_str) else {
+        return;
+    };
+    let mut calls = Vec::new();
+    collect_expr_calls(&ast, &mut calls);
+    for func in calls {
+        if keyword::is_rng_op(&func) {
+            errors.push(format!(
+                "{loc}: 随机算子 `{func}(...)` 只能写在 `设` 算式或集合来源里，此处不会推进随机种子"
+            ));
+        }
+    }
+}
+
 fn check_cond(loc: &str, cond: &Cond, errors: &mut Vec<String>) {
     match cond {
-        Cond::Prob { .. } => {}
+        Cond::Prob { 概率 } => check_inline_rng(loc, 概率, errors),
         Cond::Expr(expr) => check_expr_str(loc, expr, errors),
     }
 }
 
 fn check_expr_str(loc: &str, expr_str: &str, errors: &mut Vec<String>) {
     match parse_expr(expr_str) {
-        Ok(ast) => {
-            let mut calls = Vec::new();
-            collect_expr_calls(&ast, &mut calls);
-            for func in calls {
-                if keyword::is_rng_op(&func) {
-                    errors.push(format!(
-                        "{loc}: 随机算子 `{func}(...)` 只能写在 `设` 算式里（不会推进随机种子）"
-                    ));
-                }
-            }
-        }
+        Ok(_) => check_rng_ops(loc, expr_str, errors),
         Err(e) => errors.push(format!("{loc}: 算式 `{expr_str}` 语法错误: {e}")),
     }
 }
 
-// Inline calls run on a cloned RNG and never advance seed state; require `设.调用` or `条件.概率`.
+// Inline calls run on a cloned RNG and never advance seed state; require `设` expressions or source positions.
 fn check_inline_rng(loc: &str, v: &Value, errors: &mut Vec<String>) {
     match v {
-        Value::String(s) => {
-            let t = s.trim();
-            if let Some(open) = t.find('(') {
-                if t.ends_with(')') {
-                    let func = t[..open].trim();
-                    if keyword::is_rng_op(func) {
-                        errors.push(format!(
-                            "{loc}: 随机算子 `{func}(...)` 只能写在 `设` 算式里（不会推进随机种子）"
-                        ));
-                    }
-                }
-            }
-        }
+        Value::String(s) => check_inline_string(loc, s, errors),
         Value::Array(arr) => arr.iter().for_each(|x| check_inline_rng(loc, x, errors)),
         Value::Object(map) => map.values().for_each(|x| check_inline_rng(loc, x, errors)),
         _ => {}
     }
 }
 
-fn check_template_inline_rng(tpl_name: &str, body: &str, errors: &mut Vec<String>) {
-    for piece in brace::pieces(body) {
+// Scan `{{...}}` tags (including 如果/遍历 block bodies) and the whole trimmed string.
+fn check_inline_string(loc: &str, s: &str, errors: &mut Vec<String>) {
+    for piece in brace::pieces(s) {
         let Some(tag) = piece.tag else {
             break;
         };
-        for k in keyword::OPERATORS.iter().chain(keyword::GRAPH_OPS.iter()) {
-            if k.rng && tag.contains(&format!("{}(", k.zh)) {
-                errors.push(format!(
-                    "模板 `{tpl_name}`: 随机算子 `{}(...)` 不能在模板里内联调用，请先在步骤里用 `设.调用: {}`",
-                    k.zh, k.zh
-                ));
-            }
-        }
+        let inner = match brace::block(tag) {
+            Some(brace::Block::If(cond)) | Some(brace::Block::Each(cond)) => cond,
+            Some(brace::Block::ElseIf(cond)) => cond,
+            _ => tag,
+        };
+        check_rng_ops(loc, inner, errors);
     }
+    check_rng_ops(loc, s.trim(), errors);
 }
 
 fn check_func_no_suspend(ctx: &str, steps: &[Step], errors: &mut Vec<String>) {

@@ -6,7 +6,7 @@ use serde_json::Value;
 use crate::machine::eval::expr::eval_expr_str;
 use crate::machine::state::access::{read_segs, write_segs};
 use crate::machine::state::checkpoint::{reset_on_path_change, Checkpoint};
-use crate::score::schema::Score;
+use crate::score::schema::{clamp_field, Score};
 use crate::score::syntax::path::{split, static_field, Seg};
 
 pub use crate::machine::state::access::Scope;
@@ -58,6 +58,10 @@ pub fn write_path(score: &Score, cp: &mut Checkpoint, path: &str, value: Value, 
     let segs = segments(cp, path, scope);
     let target = static_field(&segs);
     let old = target.as_ref().map(|_| read_segs(cp, &segs, scope));
+    let value = match &target {
+        Some(t) => clamp_field(score, &t.section, &t.field, value),
+        None => value,
+    };
     write_segs(cp, &segs, value, scope);
     let Some(target) = target else {
         return;

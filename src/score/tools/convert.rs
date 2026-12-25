@@ -128,8 +128,7 @@ fn convert_named_fields(val: &mut Value, style: Style) {
                         .for_each(|arm| convert_named_fields(arm, style));
                 }
             }
-            "条件" | "算" => rewrite_expr_node(&mut v, style),
-            "对象" | "来源" => convert_source_node(&mut v, style),
+            "条件" | "算" | "对象" | "来源" => rewrite_expr_node(&mut v, style),
             "值" | "字段" | "延续" | "唱词" | "内容" | "话术" | "说明" | "格式" => {
                 rewrite_tags_node(&mut v, style)
             }
@@ -142,33 +141,6 @@ fn convert_named_fields(val: &mut Value, style: Style) {
             }
         }
         old_map.insert(spelled(keyword::FIELD_KEYS, zh, style), v);
-    }
-}
-
-fn convert_source_node(val: &mut Value, style: Style) {
-    match val {
-        Value::String(s) => *s = rewrite_expr_funcs(s, style),
-        Value::Mapping(map) => {
-            let filter_key = match style {
-                Style::Zh => "筛选",
-                Style::En | Style::Score => "filter",
-            };
-            let where_key = match style {
-                Style::Zh => "条件",
-                Style::En | Style::Score => "where",
-            };
-            let entries = std::mem::take(map);
-            for (k, mut v) in entries {
-                let new_k = match k.as_str() {
-                    Some("筛选" | "filter") => Value::String(filter_key.to_string()),
-                    Some("条件" | "where" | "condition") => Value::String(where_key.to_string()),
-                    _ => k,
-                };
-                rewrite_tags_node(&mut v, style);
-                map.insert(new_k, v);
-            }
-        }
-        _ => {}
     }
 }
 

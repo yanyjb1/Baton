@@ -1,7 +1,6 @@
 // Inferring `Ty` from expressions, and validating operator / builtin call signatures.
 use std::collections::BTreeMap;
 
-use crate::score::schema::SourceExpr;
 use crate::score::syntax::expr::{BinOp, CallArg, Expr, UnaryOp};
 use crate::score::syntax::lexicon::{self as keyword, OpId};
 
@@ -11,22 +10,34 @@ use super::path::{check_path_exists, lookup_path};
 use super::Ty;
 
 pub(super) fn infer_source_elem(
-    src: &SourceExpr,
+    src: &str,
     env: &TypeEnv,
     locals: &BTreeMap<String, Ty>,
     loc: &str,
     errors: &mut Vec<String>,
 ) -> Ty {
-    match src {
-        SourceExpr::Path(p) => match crate::score::syntax::expr::parse_expr(p) {
-            Ok(ast) => match infer_expr(&ast, env, locals, loc, errors) {
-                Ty::List(elem) => *elem,
-                Ty::Dict(val) => *val,
-                _ => Ty::Unknown,
-            },
-            Err(_) => Ty::Unknown,
-        },
-        SourceExpr::Filter { 筛选, .. } => elem_of_path(筛选, env, locals),
+    let ty = match crate::score::syntax::expr::parse_expr(src) {
+        Ok(ast) => infer_expr(&ast, env, locals, loc, errors),
+        Err(e) => {
+            if !loc.is_empty() {
+                errors.push(format!("{loc}: 来源表达式 `{src}` 语法错误: {e}"));
+            }
+            Ty::Unknown
+        }
+    };
+    match ty {
+        Ty::List(elem) => *elem,
+        Ty::Dict(val) => *val,
+        Ty::Unknown => Ty::Unknown,
+        other => {
+            if !loc.is_empty() {
+                errors.push(format!(
+                    "{loc}: 集合来源 `{src}` 必须是列表或映射，实际为 `{}`",
+                    other.display()
+                ));
+            }
+            Ty::Unknown
+        }
     }
 }
 

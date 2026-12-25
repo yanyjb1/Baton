@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 use crate::machine::ops::rng::Rng;
 use crate::machine::state::types::RoleInfo;
 use crate::score::schema::{
-    field_default, parse_reset_decl, parse_reset_trigger, ResetTrigger, Score,
+    clamp_field, field_default, field_initial, parse_field_decl, parse_reset_trigger, ResetTrigger,
+    Score,
 };
 use crate::score::syntax::path::{static_field, static_segs, FieldRef};
 
@@ -103,7 +104,7 @@ pub fn init_checkpoint(
         let mut props: BTreeMap<String, Value> = score
             .role
             .iter()
-            .map(|(k, v)| (k.clone(), field_default(v).clone()))
+            .map(|(k, v)| (k.clone(), field_initial(v)))
             .collect();
         props.insert("name".into(), json!(info.name));
         if !info.group.is_empty() {
@@ -115,7 +116,7 @@ pub fn init_checkpoint(
         );
         for (k, raw) in &info.vars {
             let schema_val = score.role.get(k).map(field_default);
-            let val = match schema_val {
+            let mut val = match schema_val {
                 Some(Value::Number(n)) if n.is_i64() => raw
                     .parse::<i64>()
                     .map(Value::from)
@@ -130,6 +131,7 @@ pub fn init_checkpoint(
                     .unwrap_or_else(|_| json!(raw)),
                 _ => json!(raw),
             };
+            val = clamp_field(score, "角色", k.as_str(), val);
             props.insert(k.clone(), val);
         }
         roles.insert(
@@ -168,10 +170,10 @@ pub fn init_checkpoint(
     }
 }
 
-// Unwrap `{ 默认, 重置 }` declarations in a static section map into their initial runtime values.
+// Unwrap field declarations in a static section map into their initial runtime values.
 pub fn unwrap_default_map(map: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
     map.iter()
-        .map(|(k, v)| (k.clone(), field_default(v).clone()))
+        .map(|(k, v)| (k.clone(), field_initial(v)))
         .collect()
 }
 
@@ -179,13 +181,10 @@ pub fn unwrap_default_map(map: &BTreeMap<String, Value>) -> BTreeMap<String, Val
 pub fn declared_default(score: &Score, path: &str) -> Option<Value> {
     let segs = static_segs(path);
     let target = static_field(&segs)?;
-    let map = match target.section {
-        "角色" => &score.role,
-        "回合" => &score.round,
-        "物" => &score.objects,
-        _ => return None,
-    };
-    map.get(target.field).map(|v| field_default(v).clone())
+    score
+        .section_map(target.section)?
+        .get(target.field)
+        .map(field_initial)
 }
 
 // Collect `(field, default)` pairs from one static map whose `重置` trigger satisfies `pred`.
@@ -195,9 +194,9 @@ fn matching_fields(
 ) -> Vec<(String, Value)> {
     map.iter()
         .filter_map(|(k, v)| {
-            let (default_val, on) = parse_reset_decl(v)?.ok()?;
-            let trigger = parse_reset_trigger(on)?;
-            pred(&trigger).then_some((k.clone(), default_val.clone()))
+            let decl = parse_field_decl(v)?.ok()?;
+            let trigger = parse_reset_trigger(decl.reset?)?;
+            pred(&trigger).then_some((k.clone(), decl.initial()))
         })
         .collect()
 }
