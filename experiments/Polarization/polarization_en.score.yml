@@ -441,7 +441,7 @@ phrase:
         条件: "计数(筛选(roles, expanding = true)) > 0"
         那么:
           - 唤醒:
-              对象: { 筛选: roles, 条件: { expanding: true } }
+              对象: "筛选(roles, expanding = true)"
               模板: expand_board
               结算顺序: [publish, comment, reply, like, dislike, dm, unfollow, block]
               发完清空: ["role.notices", "role.dms"]
