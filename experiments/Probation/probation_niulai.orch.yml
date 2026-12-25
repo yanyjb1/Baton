@@ -6,7 +6,7 @@ repeat: 1
 
 matrix:
   emp_model:
-    - ca:raccoon/sn-glm-5-3-flash
+    - wb:cn:glm-5.3-flash
   seed:
     - 202705
     - 202706
@@ -23,7 +23,7 @@ roles:
   # 老板固定一个模型（不随 matrix 变量走）
   老板:
     profile: probation-boss
-    model: ca:raccoon/sn-glm-5-3-flash
+    model: wb:cn:glm-5.3-flash
     label: 部门负责人·HR
 
 probe:
