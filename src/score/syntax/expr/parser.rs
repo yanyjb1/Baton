@@ -152,7 +152,8 @@ impl Parser {
             }
             Some(Tok::LBracket) => {
                 let mut items = Vec::new();
-                if self.next() == Some(Tok::RBracket) {
+                if self.peek() == Some(&Tok::RBracket) {
+                    self.next();
                     return Ok(Expr::List(items));
                 }
                 loop {
