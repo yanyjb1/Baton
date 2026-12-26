@@ -9,6 +9,7 @@ use crate::score::schema::{
     clamp_field, field_default, field_initial, parse_field_decl, parse_reset_trigger, ResetTrigger,
     Score,
 };
+use crate::score::syntax::lexicon::resolve_role_field;
 use crate::score::syntax::path::{FieldRef, Path};
 
 // Full serializable runtime state handed to `orch` only at suspension points.
@@ -104,8 +105,12 @@ pub fn init_checkpoint(
         let mut props: BTreeMap<String, Value> = score
             .role
             .iter()
-            .map(|(k, v)| (k.clone(), field_initial(v)))
+            .map(|(k, v)| {
+                let key = resolve_role_field(k).unwrap_or(k.as_str()).to_string();
+                (key, field_initial(v))
+            })
             .collect();
+        props.entry("动作".into()).or_insert_with(|| json!({}));
         props.insert("name".into(), json!(info.name));
         if !info.group.is_empty() {
             props.insert("group".into(), json!(info.group));
@@ -204,7 +209,8 @@ fn matching_fields(
 fn apply_role_resets(cp: &mut Checkpoint, only_role: Option<&str>, targets: &[(String, Value)]) {
     let apply = |map: &mut serde_json::Map<String, Value>| {
         for (field, default_val) in targets {
-            map.insert(field.clone(), default_val.clone());
+            let key = resolve_role_field(field).unwrap_or(field.as_str());
+            map.insert(key.to_string(), default_val.clone());
         }
     };
     if let Some(rname) = only_role {
@@ -274,4 +280,12 @@ pub fn reset_on_round_advance(
         _ => false,
     };
     reset_role_and_objects(score, cp, None, &pred);
+    // Built-in `角色.动作` defaults to round-scoped reset unless the score declares its own `重置`.
+    if !score
+        .role
+        .keys()
+        .any(|k| resolve_role_field(k) == Some("动作"))
+    {
+        apply_role_resets(cp, None, &[("动作".to_string(), json!({}))]);
+    }
 }

@@ -32,11 +32,19 @@ impl TypeEnv {
 
         let mut role_fields: BTreeMap<String, Ty> = BTreeMap::new();
         for k in ROLE_FIELDS {
+            let ty = if k.zh == "动作" {
+                Ty::Dict(Box::new(Ty::Unknown))
+            } else {
+                Ty::Str
+            };
             for spelling in k.aliases() {
-                role_fields.insert(spelling.to_string(), Ty::Str);
+                role_fields.insert(spelling.to_string(), ty.clone());
             }
         }
         for (k, v) in &score.role {
+            if crate::score::syntax::lexicon::resolve_role_field(k) == Some("动作") {
+                continue;
+            }
             role_fields.insert(k.clone(), infer_json(field_default(v)));
         }
 
@@ -59,7 +67,17 @@ impl TypeEnv {
             match parse_format_slots(&spec.格式) {
                 Ok(parsed) => {
                     for (slot_name, kind) in parsed {
-                        slots.insert(slot_name, slot_kind_ty(kind));
+                        if let SlotKind::Path(path) = &kind {
+                            validate_slot_path(
+                                name,
+                                &slot_name,
+                                path,
+                                &role_fields,
+                                &objects,
+                                &mut errors,
+                            );
+                        }
+                        slots.insert(slot_name, slot_kind_ty(&kind));
                     }
                 }
                 Err(e) => errors.push(format!("动作 `{name}` 格式错误: {e}")),
@@ -171,12 +189,43 @@ impl TypeEnv {
     }
 }
 
-fn slot_kind_ty(kind: SlotKind) -> Ty {
+fn slot_kind_ty(kind: &SlotKind) -> Ty {
     match kind {
-        SlotKind::Str => Ty::Str,
+        SlotKind::Str | SlotKind::Path(_) => Ty::Str,
         SlotKind::Int => Ty::Int,
         SlotKind::Float => Ty::Float,
         SlotKind::Bool => Ty::Bool,
+    }
+}
+
+fn validate_slot_path(
+    act_name: &str,
+    slot_name: &str,
+    path: &Path,
+    role_fields: &BTreeMap<String, Ty>,
+    objects: &BTreeMap<String, Ty>,
+    errors: &mut Vec<String>,
+) {
+    match path.root {
+        Root::Role => {
+            if let Some(Seg::Lit(field)) = path.segs.first() {
+                if !role_fields.contains_key(field) {
+                    errors.push(format!(
+                        "动作 `{act_name}` 槽位 `{slot_name}` 引用了未声明的角色字段 `{path}`"
+                    ));
+                }
+            }
+        }
+        Root::Object => {
+            if let Some(Seg::Lit(field)) = path.segs.first() {
+                if !objects.contains_key(field) {
+                    errors.push(format!(
+                        "动作 `{act_name}` 槽位 `{slot_name}` 引用了未声明的物集合 `{path}`"
+                    ));
+                }
+            }
+        }
+        _ => {}
     }
 }
 

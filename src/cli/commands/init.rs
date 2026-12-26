@@ -115,12 +115,19 @@ fn generate_score_scaffold(src: &Path, doc: &Value) -> String {
             role_group_names.join("、")
         ));
     }
-    out.push_str("  name: \"\"\n");
-    out.push_str("  group: \"\"\n");
-    out.push_str("  label: \"\"\n");
-    out.push_str("  最新: \"\"\n");
+    out.push_str("  # 以下为引擎内置角色字段（运行时自动维护，可按需调整 `重置` 生命周期）\n");
+    out.push_str("  name: \"\"     # 角色唯一 ID（来自上游 roles）\n");
+    out.push_str("  group: \"\"    # 上游角色分组名\n");
+    out.push_str("  label: \"\"    # 角色展示名（缺省回退为 name）\n");
+    out.push_str("  最新: \"\"     # 该角色最近一次回复原文\n");
+    out.push_str("  动作:        # 本阶段触发过的动作及槽位（无参动作记为 true，有参动作记为槽位字典）\n");
+    out.push_str("    默认: {}\n");
+    out.push_str("    重置: 推进回合   # 可改为 `唤醒` 或 `回合.<自定义字段>`（如 `回合.时段`）\n");
     for (k, v) in &role_vars {
-        if k == "name" || k == "group" || k == "label" || k == "最新" {
+        if matches!(
+            k.as_str(),
+            "name" | "group" | "label" | "最新" | "latest" | "动作" | "actions" | "cues"
+        ) {
             continue;
         }
         out.push_str(&format!("  {k}: {}\n", format_scalar(v)));

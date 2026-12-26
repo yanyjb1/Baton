@@ -37,7 +37,7 @@ pub(crate) fn apply_retry_reply(
     if let Some(Value::Object(map)) = cp.roles.get_mut(role_name) {
         map.insert("最新".into(), json!(reply_text));
     }
-    let (matched, unmatched) = parse_reply(reply_text, &score.actions, &pending.action_order);
+    let (matched, unmatched) = parse_reply(reply_text, &score.actions, &pending.action_order, cp);
     if !unmatched.is_empty() {
         cp.pending_logs.push_back(LogData::Unmatched {
             round: cp.round,
@@ -109,6 +109,22 @@ fn settle_action(
         kind: act_name.to_string(),
         slots: inst.slots.clone(),
     });
+    if let Some(Value::Object(role_map)) = cp.roles.get_mut(role) {
+        let actions_entry = role_map
+            .entry("动作".to_string())
+            .or_insert_with(|| json!({}));
+        if !actions_entry.is_object() {
+            *actions_entry = json!({});
+        }
+        if let Some(actions_map) = actions_entry.as_object_mut() {
+            let record = if inst.slots.is_empty() {
+                Value::Bool(true)
+            } else {
+                Value::Object(inst.slots.clone().into_iter().collect())
+            };
+            actions_map.insert(act_name.to_string(), record);
+        }
+    }
     let mut scope = BTreeMap::new();
     scope.insert("role".into(), json!(role));
     for (k, v) in &inst.slots {
@@ -207,7 +223,7 @@ pub(crate) fn apply_wake_replies(
         if let Some(Value::Object(map)) = cp.roles.get_mut(role_name) {
             map.insert("最新".into(), json!(reply_text));
         }
-        let (matched, unmatched) = parse_reply(reply_text, &score.actions, &pending.action_order);
+        let (matched, unmatched) = parse_reply(reply_text, &score.actions, &pending.action_order, cp);
         if !unmatched.is_empty() {
             unmatched_items.push(UnmatchedItem {
                 role: role_name.clone(),

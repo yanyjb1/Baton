@@ -515,6 +515,7 @@ pub const ROLE_FIELDS: &[Keyword] = &[
         "角色展示名（来自 roles[].label，缺省回退为 name）",
     ),
     kw("最新", "latest", "echo", "该角色最近一次回复文本"),
+    kw("动作", "actions", "cues", "该角色本轮/本阶段执行过的动作及参数"),
 ];
 
 pub const CATEGORIES: &[Category] = &[

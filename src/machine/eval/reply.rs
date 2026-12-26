@@ -2,8 +2,11 @@ use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
+use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::schema::ActionSpec;
 use crate::score::syntax::brace;
+use crate::score::syntax::lexicon::resolve_role_field;
+use crate::score::syntax::path::{Path, Root, Seg};
 use crate::score::syntax::slot::{parse_slot_spec, SlotKind};
 
 // Slots extracted from one reply line that matched an `ActionSpec.格式`.
@@ -12,7 +15,7 @@ pub struct MatchedAction {
     pub slots: BTreeMap<String, Value>,
 }
 
-fn parse_slot_value(raw: &str, kind: SlotKind) -> Option<Value> {
+fn parse_slot_value(raw: &str, kind: &SlotKind, cp: &Checkpoint) -> Option<Value> {
     let t = raw.trim();
     if t.is_empty() {
         return None;
@@ -30,12 +33,96 @@ fn parse_slot_value(raw: &str, kind: SlotKind) -> Option<Value> {
             "false" | "否" => Some(json!(false)),
             _ => None,
         },
+        SlotKind::Path(path) => resolve_path_slot(t, path, cp),
+    }
+}
+
+fn lit_segs(path: &Path) -> Vec<&str> {
+    path.segs
+        .iter()
+        .filter_map(|s| match s {
+            Seg::Lit(k) => Some(k.as_str()),
+            Seg::Dyn(_) => None,
+        })
+        .collect()
+}
+
+fn value_matches_str(v: &Value, target: &str) -> bool {
+    match v {
+        Value::String(s) => s == target,
+        Value::Number(n) => n.to_string() == target,
+        Value::Bool(b) => b.to_string() == target,
+        _ => false,
+    }
+}
+
+fn descend_static<'a>(mut cur: &'a Value, segs: &[&str]) -> Option<&'a Value> {
+    for &s in segs {
+        cur = match cur {
+            Value::Object(map) => map.get(s)?,
+            Value::Array(arr) => arr.get(s.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(cur)
+}
+
+fn match_object_slot(cur: &Value, segs: &[&str], target: &str) -> bool {
+    match segs.split_first() {
+        None => match cur {
+            Value::Object(map) => map.contains_key(target),
+            Value::Array(arr) => arr.iter().any(|v| value_matches_str(v, target)),
+            other => value_matches_str(other, target),
+        },
+        Some((&head, tail)) => match cur {
+            Value::Object(map) => map
+                .get(head)
+                .is_some_and(|next| match_object_slot(next, tail, target)),
+            Value::Array(arr) => arr
+                .iter()
+                .any(|item| match_object_slot(item, segs, target)),
+            _ => false,
+        },
+    }
+}
+
+fn resolve_path_slot(target: &str, path: &Path, cp: &Checkpoint) -> Option<Value> {
+    let segs = lit_segs(path);
+    match path.root {
+        Root::Role => {
+            if segs.is_empty() {
+                return cp.roles.contains_key(target).then(|| json!(target));
+            }
+            let first = resolve_role_field(segs[0]).unwrap_or(segs[0]);
+            let tail = &segs[1..];
+            for role_id in cp.ordered_roles() {
+                let Some(val) = cp
+                    .roles
+                    .get(&role_id)
+                    .and_then(Value::as_object)
+                    .and_then(|m| m.get(first))
+                    .and_then(|v| descend_static(v, tail))
+                else {
+                    continue;
+                };
+                if value_matches_str(val, target) {
+                    return Some(json!(role_id));
+                }
+            }
+            None
+        }
+        Root::Object => {
+            let (&first, tail) = segs.split_first()?;
+            let root = cp.objects.get(first)?;
+            match_object_slot(root, tail, target).then(|| json!(target))
+        }
+        _ => None,
     }
 }
 
 // Match one line strictly against an action pattern; aliases only relabel the leading keyword.
-pub fn match_action_line(line: &str, spec: &ActionSpec) -> Option<MatchedAction> {
-    if let Some(m) = match_parts(line, &split_pattern(&spec.格式)) {
+pub fn match_action_line(line: &str, spec: &ActionSpec, cp: &Checkpoint) -> Option<MatchedAction> {
+    if let Some(m) = match_parts(line, &split_pattern(&spec.格式), cp) {
         return Some(MatchedAction { slots: m });
     }
     for alias in &spec.aliases {
@@ -45,7 +132,7 @@ pub fn match_action_line(line: &str, spec: &ActionSpec) -> Option<MatchedAction>
                 pat = format!("{alias}{rest}");
             }
         }
-        if let Some(m) = match_parts(line, &split_pattern(&pat)) {
+        if let Some(m) = match_parts(line, &split_pattern(&pat), cp) {
             return Some(MatchedAction { slots: m });
         }
     }
@@ -70,6 +157,7 @@ pub fn parse_reply(
     reply: &str,
     actions: &BTreeMap<String, ActionSpec>,
     order: &[String],
+    cp: &Checkpoint,
 ) -> (BTreeMap<String, Vec<MatchedAction>>, Vec<String>) {
     let mut matched: BTreeMap<String, Vec<MatchedAction>> = BTreeMap::new();
     let mut unmatched = Vec::new();
@@ -81,7 +169,7 @@ pub fn parse_reply(
         let mut hit = false;
         for act_name in order {
             if let Some(spec) = actions.get(act_name) {
-                if let Some(m) = match_action_line(line, spec) {
+                if let Some(m) = match_action_line(line, spec, cp) {
                     matched.entry(act_name.clone()).or_default().push(m);
                     hit = true;
                     break;
@@ -116,7 +204,11 @@ fn split_pattern(pattern: &str) -> Vec<PatternPart<'_>> {
     parts
 }
 
-fn match_parts(input: &str, parts: &[PatternPart<'_>]) -> Option<BTreeMap<String, Value>> {
+fn match_parts(
+    input: &str,
+    parts: &[PatternPart<'_>],
+    cp: &Checkpoint,
+) -> Option<BTreeMap<String, Value>> {
     let mut slots = BTreeMap::new();
     let mut cursor = input;
     let mut i = 0;
@@ -129,14 +221,14 @@ fn match_parts(input: &str, parts: &[PatternPart<'_>]) -> Option<BTreeMap<String
                 if i + 1 < parts.len() {
                     if let PatternPart::Lit(next_lit) = &parts[i + 1] {
                         let pos = cursor.find(next_lit)?;
-                        let val = parse_slot_value(&cursor[..pos], *kind)?;
+                        let val = parse_slot_value(&cursor[..pos], kind, cp)?;
                         slots.insert(slot_name.clone(), val);
                         cursor = &cursor[pos..];
                     } else {
                         return None;
                     }
                 } else {
-                    let val = parse_slot_value(cursor, *kind)?;
+                    let val = parse_slot_value(cursor, kind, cp)?;
                     slots.insert(slot_name.clone(), val);
                     cursor = "";
                 }
