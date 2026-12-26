@@ -63,15 +63,13 @@ pub fn typecheck_score(score: &Score) -> TypeReport {
             &mut errors,
         );
         if let Some(ret) = &func.返回 {
-            if let Ok(ast) = crate::score::syntax::expr::parse_expr(ret) {
-                let _ = infer::infer_expr(
-                    &ast,
-                    &env,
-                    &locals,
-                    &format!("函数.{func_name}.返回"),
-                    &mut errors,
-                );
-            }
+            let _ = infer::infer_expr(
+                ret,
+                &env,
+                &locals,
+                &format!("函数.{func_name}.返回"),
+                &mut errors,
+            );
         }
     }
     for (act_name, act) in &score.actions {

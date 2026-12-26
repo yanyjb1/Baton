@@ -1,5 +1,5 @@
 // Single source of truth for every textual keyword: the three style spellings, the aliases,
-// a one-line description, and classification flags. convert / check / explain all read this table.
+// a one-line description, and classification flags. format / check / explain all read this table.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Style {
@@ -17,6 +17,23 @@ impl Style {
             _ => None,
         }
     }
+}
+
+std::thread_local! {
+    static ACTIVE_STYLE: std::cell::Cell<Style> = const { std::cell::Cell::new(Style::Zh) };
+}
+
+pub fn current_style() -> Style {
+    ACTIVE_STYLE.with(|s| s.get())
+}
+
+pub fn with_style<R>(style: Style, f: impl FnOnce() -> R) -> R {
+    ACTIVE_STYLE.with(|s| {
+        let prev = s.replace(style);
+        let out = f();
+        s.set(prev);
+        out
+    })
 }
 
 // One registered keyword: its three style spellings, a one-line description, and flags. `op` links
@@ -196,13 +213,11 @@ pub const FIELD_KEYS: &[Keyword] = &[
     kw("参数", "params", "params", "模板参数名列表"),
     kw("唱词", "lyric", "lyric", "模板唱词"),
     kw("格式", "format", "format", "动作回复行格式"),
-    kw("说明", "description", "description", "动作说明"),
     kw("别名", "aliases", "aliases", "动作关键字别名"),
     kw("必填", "required", "required", "动作是否必填"),
     kw("执行", "execute", "execute", "动作结算步骤"),
     kw("目标", "target", "target", "步骤目标路径"),
     kw("值", "value", "value", "值/字面量"),
-    kw("算", "expr", "expr", "算式表达式"),
     kw("条件", "condition", "condition", "条件"),
     kw("那么", "then", "then", "如果分支步骤"),
     kw("否则如果", "elif", "elif", "否则如果分支列表"),
@@ -220,8 +235,10 @@ pub const FIELD_KEYS: &[Keyword] = &[
     kw("结算顺序", "order", "order", "动作结算顺序"),
     kw("发完清空", "clear", "clear", "唤醒后清空的路径"),
     kw("话术", "prompt", "prompt", "探针话术"),
-    kw("延续", "carry", "carry", "推进回合时延续的字段"),
-    kw("概率", "probability", "probability", "概率条件的概率值"),
+    kw("延续", "carry", "carry", "推进回合时延续的回合字段"),
+    kw("返回", "return", "return", "函数返回表达式"),
+    kw("说明", "description", "description", "动作说明"),
+    kw("角色", "role", "voice", "重问目标角色"),
 ];
 
 // Built-in pure operators callable via `设.调用` or inline `函数(...)`.
@@ -464,7 +481,7 @@ pub const NAMESPACES: &[Keyword] = &[
         "回合变量命名空间",
     ),
     kw("角色", "role|voice|self", "role|voice|self", "当前角色属性"),
-    kw("roles", "roles", "roles", "全体角色集合"),
+    kw("roles|全体角色", "roles", "roles", "全体角色集合"),
     kw("物", "object|props", "object|props", "物件集合"),
     kw("关系", "relation|chord", "relation|chord", "关系图"),
     kw("matrix", "matrix", "matrix", "参数命名空间"),
@@ -562,7 +579,10 @@ pub fn resolve_role_field(key: &str) -> Option<&'static str> {
 
 // Canonical `zh` root for a leading path segment, or None for a local variable.
 pub fn namespace_root(seg: &str) -> Option<&'static str> {
-    NAMESPACES.iter().find(|k| k.matches(seg)).map(|k| k.zh)
+    NAMESPACES
+        .iter()
+        .find(|k| k.matches(seg))
+        .map(|k| primary(k, Style::Zh))
 }
 
 pub fn resolve_op(name: &str) -> Option<OpId> {
@@ -572,4 +592,29 @@ pub fn resolve_op(name: &str) -> Option<OpId> {
         .chain(QUERY_FUNCS.iter())
         .find(|k| k.matches(name))
         .and_then(|k| k.op)
+}
+
+// Primary spelling of a keyword in `style` (first alias before any `|`).
+pub fn primary(k: &Keyword, style: Style) -> &'static str {
+    let raw = k.pick(style);
+    raw.split('|').next().unwrap_or(raw)
+}
+
+// Look up a keyword by its primary zh spelling and return its primary spelling in `style`.
+pub fn kw_name<'a>(table: &[Keyword], zh: &'a str, style: Style) -> &'a str {
+    table
+        .iter()
+        .find(|k| primary(k, Style::Zh) == zh)
+        .map(|k| primary(k, style))
+        .unwrap_or(zh)
+}
+
+// Rewrite a built-in operator or query function name to its canonical spelling in `style`.
+pub fn format_op_name(name: &str, style: Style) -> Option<&'static str> {
+    OPERATORS
+        .iter()
+        .chain(GRAPH_OPS.iter())
+        .chain(QUERY_FUNCS.iter())
+        .find(|k| k.matches(name))
+        .map(|k| primary(k, style))
 }

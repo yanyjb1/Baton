@@ -1,14 +1,13 @@
-// Function-call steps: the mutating expression host, user-function dispatch, and call-step detection.
+// Function-call steps: the mutating expression host and user-function dispatch with outer scope inheritance.
 use serde_json::Value;
 
-use crate::machine::eval::expr::{eval_expr, parse_call, parse_expr, CallArg, Host};
+use crate::machine::eval::expr::{eval_expr, CallArg, Expr, Host};
 use crate::machine::eval::path::Scope;
-use crate::machine::exec::step::mutate::RelationDelta;
+use crate::machine::exec::step::mutate::{exec_inline_steps, RelationDelta};
 use crate::machine::ops::rng::Rng;
 use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::schema::Score;
 
-// Mutating evaluation host: ops advance the checkpoint RNG and calls may reach user functions.
 struct Mut<'a> {
     score: &'a Score,
     cp: &'a mut Checkpoint,
@@ -19,12 +18,10 @@ impl Host for Mut<'_> {
     fn cp(&self) -> &Checkpoint {
         self.cp
     }
-
     fn rng(&mut self) -> &mut Rng {
         &mut self.cp.rng
     }
-
-    fn call_func(&mut self, name: &str, args: &[Value]) -> Option<Result<Value, String>> {
+    fn call_func(&mut self, name: &str, args: &[Value], scope: &Scope) -> Option<Result<Value, String>> {
         if !self.score.funcs.contains_key(name) {
             return None;
         }
@@ -33,54 +30,51 @@ impl Host for Mut<'_> {
             self.cp,
             name,
             args,
+            scope,
             self.rel_log,
         ))
     }
 }
 
-pub(crate) fn eval_expr_str_mut_score(
+pub(crate) fn eval_expr_mut_score(
     score: &Score,
     cp: &mut Checkpoint,
-    input: &str,
+    expr: &Expr,
     scope: &Scope,
     rel_log: &mut Vec<RelationDelta>,
 ) -> Result<Value, String> {
-    let expr = parse_expr(input)?;
     let mut host = Mut { score, cp, rel_log };
-    eval_expr(&mut host, &expr, scope)
+    eval_expr(&mut host, expr, scope)
 }
 
-// If `target` is a function call expression like `foo(a, b)`, execute it and return Ok(true).
 pub fn exec_func_call_step(
     score: &Score,
     cp: &mut Checkpoint,
-    target: &str,
+    name: &str,
+    args: &[CallArg],
     scope: &Scope,
     rel_log: &mut Vec<RelationDelta>,
-) -> Result<bool, String> {
-    let Some((name, args)) = parse_call(target)? else {
-        return Ok(false);
-    };
-    if !score.funcs.contains_key(&name) {
+) -> Result<(), String> {
+    if !score.funcs.contains_key(name) {
         return Err(format!("未知函数 `{name}`"));
     }
     let mut host = Mut { score, cp, rel_log };
     let mut vals = Vec::with_capacity(args.len());
-    for a in &args {
-        let e = match a {
-            CallArg::Expr(e) | CallArg::Named { value: e, .. } => e,
-        };
-        vals.push(eval_expr(&mut host, e, scope)?);
+    for a in args {
+        vals.push(eval_expr(&mut host, a.expr(), scope)?);
     }
-    let _ = exec_func_call(host.score, host.cp, &name, &vals, host.rel_log)?;
-    Ok(true)
+    let _ = exec_func_call(host.score, host.cp, name, &vals, scope, host.rel_log)?;
+    Ok(())
 }
 
+// Inherit caller's context (`role`, action slots, etc.) into the function's local scope;
+// declared parameters shadow outer keys, and local mutations stay private to the call.
 fn exec_func_call(
     score: &Score,
     cp: &mut Checkpoint,
     name: &str,
     args: &[Value],
+    caller_scope: &Scope,
     rel_log: &mut Vec<RelationDelta>,
 ) -> Result<Value, String> {
     let func = score
@@ -94,16 +88,14 @@ fn exec_func_call(
             args.len()
         ));
     }
-    let mut local_scope = Scope::new();
+    let mut local_scope = caller_scope.clone();
     for (param, val) in func.参数.iter().zip(args.iter()) {
         local_scope.insert(param.clone(), val.clone());
     }
     exec_inline_steps(score, cp, &func.步骤, &mut local_scope, rel_log, false)?;
     if let Some(ret_expr) = &func.返回 {
-        eval_expr_str_mut_score(score, cp, ret_expr, &local_scope, rel_log)
+        eval_expr_mut_score(score, cp, ret_expr, &local_scope, rel_log)
     } else {
         Ok(Value::Null)
     }
 }
-
-use crate::machine::exec::step::mutate::exec_inline_steps;

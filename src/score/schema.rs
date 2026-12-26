@@ -1,84 +1,127 @@
+// Typed Score / Step AST and its single YAML parse entry (`ScoreDoc::parse_yaml`).
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-// Top-level `.score.yml` specification with three reviewable layers: static data, functions, and flow.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+
+use crate::score::syntax::expr::{parse_call, parse_expr, parse_specs, split_assign, CallArg, Expr};
+use crate::score::syntax::lexicon::{current_style, FIELD_KEYS, STEP_KEYS, TOP_KEYS};
+use crate::score::syntax::path::Path;
+use crate::score::syntax::template::{DataVal, Node, Template};
+
+// Either a full score file or a plugin file (`插件` / `plugin` / `interlude`).
+#[derive(Debug, Clone)]
+pub enum ScoreDoc {
+    Score(Score),
+    Plugin(BTreeMap<String, Score>),
+}
+
+impl ScoreDoc {
+    pub fn parse_yaml(input: &str) -> anyhow::Result<Self> {
+        let raw: serde_yaml::Value = serde_yaml::from_str(input)?;
+        let is_plugin = raw.as_mapping().is_some_and(|m| {
+            m.keys().any(|k| {
+                k.as_str()
+                    .is_some_and(|s| TOP_KEYS.iter().any(|kw| kw.zh == "插件" && kw.matches(s)))
+            })
+        });
+        if is_plugin {
+            let file: PluginFile = serde_yaml::from_value(raw)?;
+            Ok(ScoreDoc::Plugin(file.plugin))
+        } else {
+            Ok(ScoreDoc::Score(serde_yaml::from_value(raw)?))
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct PluginFile {
+    #[serde(alias = "插件", alias = "interlude")]
+    plugin: BTreeMap<String, Score>,
+}
+
+// Top-level `.score.yml` (and plugin patch) specification: static data, functions, and flow.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Score {
-    #[serde(default, rename = "引入", alias = "import", alias = "excerpt")]
+    #[serde(default, rename = "引入", alias = "import", alias = "excerpt", skip_serializing_if = "Vec::is_empty")]
     pub imports: Vec<String>,
-
-    #[serde(default, rename = "参数", alias = "params")]
+    #[serde(default, rename = "参数", alias = "params", skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, Value>,
-
-    #[serde(default, alias = "角色", alias = "voice")]
+    #[serde(default, rename = "角色", alias = "role", alias = "voice", skip_serializing_if = "BTreeMap::is_empty")]
     pub role: BTreeMap<String, Value>,
-
-    #[serde(default, alias = "回合", alias = "bar")]
+    #[serde(default, rename = "回合", alias = "round", alias = "bar", skip_serializing_if = "BTreeMap::is_empty")]
     pub round: BTreeMap<String, Value>,
-
-    #[serde(default, rename = "关系", alias = "relation", alias = "chord")]
+    #[serde(default, rename = "关系", alias = "relation", alias = "chord", skip_serializing_if = "BTreeMap::is_empty")]
     pub relations: BTreeMap<String, Value>,
-
-    #[serde(default, rename = "物", alias = "object", alias = "props")]
+    #[serde(default, rename = "物", alias = "object", alias = "props", skip_serializing_if = "BTreeMap::is_empty")]
     pub objects: BTreeMap<String, Value>,
-
-    #[serde(default, rename = "模板", alias = "template", alias = "sheet")]
+    #[serde(default, rename = "模板", alias = "template", alias = "sheet", skip_serializing_if = "BTreeMap::is_empty")]
     pub templates: BTreeMap<String, TemplateSpec>,
-
-    #[serde(default, rename = "函数", alias = "function", alias = "passage")]
+    #[serde(default, rename = "函数", alias = "function", alias = "passage", skip_serializing_if = "BTreeMap::is_empty")]
     pub funcs: BTreeMap<String, FuncSpec>,
-
-    #[serde(default, rename = "动作", alias = "action", alias = "cue")]
+    #[serde(default, rename = "动作", alias = "action", alias = "cue", skip_serializing_if = "BTreeMap::is_empty")]
     pub actions: BTreeMap<String, ActionSpec>,
-
-    #[serde(default, rename = "流程", alias = "flow", alias = "phrase")]
+    #[serde(default, rename = "流程", alias = "flow", alias = "phrase", skip_serializing_if = "BTreeMap::is_empty")]
     pub segments: BTreeMap<String, Vec<Step>>,
-
-    #[serde(default, rename = "大纲", alias = "outline", alias = "movement")]
+    #[serde(default, rename = "大纲", alias = "outline", alias = "movement", skip_serializing_if = "Vec::is_empty")]
     pub outline: Vec<Step>,
 }
 
-// A named template with parameters and a body containing `{{...}}` placeholders and blocks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TemplateSpec {
-    #[serde(default, alias = "params")]
+    #[serde(default, alias = "params", skip_serializing_if = "Vec::is_empty")]
     pub 参数: Vec<String>,
     #[serde(alias = "lyric")]
-    pub 唱词: String,
+    pub 唱词: Template,
 }
 
-// A reusable callable function with local parameters, non-suspending steps, and an optional return expression.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FuncSpec {
-    #[serde(default, alias = "params")]
+    #[serde(default, alias = "params", skip_serializing_if = "Vec::is_empty")]
     pub 参数: Vec<String>,
-    #[serde(default, alias = "steps")]
+    #[serde(default, alias = "steps", skip_serializing_if = "Vec::is_empty")]
     pub 步骤: Vec<Step>,
-    #[serde(default, alias = "return")]
-    pub 返回: Option<String>,
+    #[serde(default, alias = "return", skip_serializing_if = "Option::is_none")]
+    pub 返回: Option<Expr>,
 }
 
-// One action contract combining a reply-line pattern (menu + parse) with its settlement steps.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ActionSpec {
-    #[serde(alias = "format")]
+    #[serde(default, alias = "format", skip_serializing_if = "String::is_empty")]
     pub 格式: String,
-    #[serde(default, alias = "description")]
+    #[serde(default, alias = "description", skip_serializing_if = "String::is_empty")]
     pub 说明: String,
-    #[serde(default, rename = "别名", alias = "aliases")]
+    #[serde(default, rename = "别名", alias = "aliases", skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
-    #[serde(default, alias = "required")]
+    #[serde(default, alias = "required", skip_serializing_if = "std::ops::Not::not")]
     pub 必填: bool,
-    #[serde(default, alias = "execute")]
+    #[serde(default, alias = "execute", skip_serializing_if = "Vec::is_empty")]
     pub 执行: Vec<Step>,
 }
 
-// One executable step represented as a single-key YAML mapping such as `{ 设: ... }`.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
+pub enum CallTarget {
+    Segment(String),
+    Func { name: String, args: Vec<CallArg> },
+}
+
+impl Serialize for CallTarget {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            CallTarget::Segment(name) => s.serialize_str(name),
+            CallTarget::Func { name, args } => Expr::Call {
+                name: name.clone(),
+                args: args.clone(),
+            }
+            .serialize(s),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub enum Step {
     设(SetStep),
     加入(PushStep),
@@ -87,8 +130,8 @@ pub enum Step {
     如果(IfStep),
     重复(RepeatStep),
     遍历(EachStep),
-    调用(String),
-    记录(Value),
+    调用(CallTarget),
+    记录(DataVal),
     唤醒(WakeStep),
     说(SayStep),
     探针(ProbeStep),
@@ -97,172 +140,216 @@ pub enum Step {
     结束(Option<bool>),
 }
 
+impl Serialize for Step {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(None)?;
+        match self {
+            Step::设(x) => {
+                let st = current_style();
+                let lhs: Vec<String> = x.目标.iter().map(|p| p.fmt_style(st)).collect();
+                m.serialize_entry("设", &format!("{} = {}", lhs.join(", "), x.表达式.fmt_style(st)))?;
+            }
+            Step::加入(x) => m.serialize_entry("加入", x)?,
+            Step::移除(x) => m.serialize_entry("移除", x)?,
+            Step::新建(x) => m.serialize_entry("新建", x)?,
+            Step::如果(x) => {
+                m.serialize_entry("如果", &x.条件)?;
+                m.serialize_entry("那么", &x.那么)?;
+                if !x.否则如果.is_empty() {
+                    m.serialize_entry("否则如果", &x.否则如果)?;
+                }
+                if !x.否则.is_empty() {
+                    m.serialize_entry("否则", &x.否则)?;
+                }
+            }
+            Step::重复(x) => m.serialize_entry("重复", x)?,
+            Step::遍历(x) => m.serialize_entry("遍历", x)?,
+            Step::调用(x) => m.serialize_entry("调用", x)?,
+            Step::记录(x) => m.serialize_entry("记录", x)?,
+            Step::唤醒(x) => m.serialize_entry("唤醒", x)?,
+            Step::说(x) => m.serialize_entry("说", x)?,
+            Step::探针(x) => m.serialize_entry("探针", x)?,
+            Step::推进回合(x) => m.serialize_entry("推进回合", x)?,
+            Step::重问(x) => m.serialize_entry("重问", x)?,
+            Step::结束(x) => m.serialize_entry("结束", x)?,
+        }
+        m.end()
+    }
+}
+
 impl<'de> Deserialize<'de> for Step {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = Value::deserialize(deserializer)?;
         let Some(obj) = raw.as_object() else {
-            return Err(serde::de::Error::custom(
-                "步骤必须是单键映射（例如 { 设: ... }）",
-            ));
+            return Err(serde::de::Error::custom("步骤必须是映射（例如 { 设: ... }）"));
         };
-        if obj.len() != 1 {
-            return Err(serde::de::Error::custom("每条步骤只能包含一个动作关键字"));
-        }
-        let (k, v) = obj.iter().next().unwrap();
-        let err =
-            |e: serde_json::Error| serde::de::Error::custom(format!("步骤 `{k}` 格式错误: {e}"));
-        let kw = crate::score::syntax::lexicon::STEP_KEYS
+        let (k, v, zh) = obj
             .iter()
-            .find(|kw| kw.matches(k))
-            .ok_or_else(|| serde::de::Error::custom(format!("未知步骤关键字 `{k}`")))?;
-        match kw.zh {
+            .find_map(|(k, v)| step_kw(k).map(|zh| (k, v, zh)))
+            .ok_or_else(|| serde::de::Error::custom("步骤缺少动作关键字"))?;
+        if zh != "如果" && obj.len() != 1 {
+            return Err(serde::de::Error::custom(format!("步骤 `{k}` 不能包含多余键")));
+        }
+        let err = |e: serde_json::Error| serde::de::Error::custom(format!("步骤 `{k}` 格式错误: {e}"));
+        let msg = |e: String| serde::de::Error::custom(format!("步骤 `{k}`: {e}"));
+        match zh {
             "设" => {
-                if let Some(s) = v.as_str() {
-                    let (lhs, rhs) =
-                        crate::score::syntax::expr::split_assign(s).ok_or_else(|| {
-                            serde::de::Error::custom(format!(
-                                "`设` 算式格式应为 `目标 = 表达式`: `{s}`"
-                            ))
-                        })?;
-                    Ok(Step::设(SetStep {
-                        目标: lhs.to_string(),
-                        算: Some(rhs.to_string()),
-                    }))
-                } else {
-                    Err(serde::de::Error::custom(
-                        "`设` 格式应为 `目标 = 表达式` 字符串",
-                    ))
-                }
-            }
-            "遍历" => {
-                let Some(map) = v.as_object() else {
-                    return Err(serde::de::Error::custom(
-                        "`遍历` 格式应为 `{ 变量 in 来源: [步骤...] }`",
-                    ));
-                };
-                if map.len() != 1 {
-                    return Err(serde::de::Error::custom(
-                        "`遍历` 只能包含一个 `变量 in 来源` 键",
-                    ));
-                }
-                let (header, body) = map.iter().next().unwrap();
-                let Some((bind, src)) = header.split_once(" in ") else {
-                    return Err(serde::de::Error::custom(format!(
-                        "`遍历` 头缺少 ` in `: `{header}`"
-                    )));
-                };
-                let steps: Vec<Step> = serde_json::from_value(body.clone()).map_err(err)?;
-                Ok(Step::遍历(EachStep {
-                    来源: src.trim().to_string(),
-                    记为: Some(bind.trim().to_string()),
-                    步骤: steps,
+                let s = v.as_str().ok_or_else(|| serde::de::Error::custom("`设` 格式应为 `目标 = 表达式` 字符串"))?;
+                let (lhs, rhs) = split_assign(s)
+                    .ok_or_else(|| serde::de::Error::custom(format!("`设` 算式格式应为 `目标 = 表达式`: `{s}`")))?;
+                let targets = parse_specs(lhs)
+                    .into_iter()
+                    .map(|t| Path::parse(&t))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(msg)?;
+                Ok(Step::设(SetStep {
+                    目标: targets,
+                    表达式: parse_expr(rhs).map_err(msg)?,
                 }))
             }
-            "记录" => Ok(Step::记录(v.clone())),
-            "加入" => Ok(Step::加入(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "移除" => Ok(Step::移除(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "新建" => Ok(Step::新建(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "如果" => Ok(Step::如果(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "重复" => Ok(Step::重复(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "调用" => Ok(Step::调用(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "唤醒" => Ok(Step::唤醒(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
+            "如果" => Ok(Step::如果(parse_if(obj).map_err(msg)?)),
+            "遍历" => {
+                let Some(map) = v.as_object().filter(|m| m.len() == 1) else {
+                    return Err(serde::de::Error::custom("`遍历` 格式应为 `{ 变量 in 来源: [步骤...] }`"));
+                };
+                let (header, body) = map.iter().next().unwrap();
+                let Some((bind, src)) = header.split_once(" in ") else {
+                    return Err(serde::de::Error::custom(format!("`遍历` 头缺少 ` in `: `{header}`")));
+                };
+                Ok(Step::遍历(EachStep {
+                    来源: parse_expr(src.trim()).map_err(msg)?,
+                    记为: Some(bind.trim().to_string()),
+                    步骤: serde_json::from_value(body.clone()).map_err(err)?,
+                }))
+            }
+            "调用" => {
+                let s = v.as_str().ok_or_else(|| serde::de::Error::custom("`调用` 必须是字符串"))?;
+                Ok(Step::调用(match parse_call(s).map_err(msg)? {
+                    Some((name, args)) => CallTarget::Func { name, args },
+                    None => CallTarget::Segment(s.trim().to_string()),
+                }))
+            }
+            "记录" => Ok(Step::记录(DataVal::from_json(v).map_err(msg)?)),
+            "加入" => Ok(Step::加入(serde_json::from_value(v.clone()).map_err(err)?)),
+            "移除" => Ok(Step::移除(serde_json::from_value(v.clone()).map_err(err)?)),
+            "新建" => Ok(Step::新建(serde_json::from_value(v.clone()).map_err(err)?)),
+            "重复" => Ok(Step::重复(serde_json::from_value(v.clone()).map_err(err)?)),
+            "唤醒" => Ok(Step::唤醒(serde_json::from_value(v.clone()).map_err(err)?)),
             "说" => Ok(Step::说(serde_json::from_value(v.clone()).map_err(err)?)),
-            "探针" => Ok(Step::探针(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "推进回合" => Ok(Step::推进回合(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "重问" => Ok(Step::重问(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
-            "结束" => Ok(Step::结束(
-                serde_json::from_value(v.clone()).map_err(err)?,
-            )),
+            "探针" => Ok(Step::探针(serde_json::from_value(v.clone()).map_err(err)?)),
+            "推进回合" => Ok(Step::推进回合(serde_json::from_value(v.clone()).map_err(err)?)),
+            "重问" => Ok(Step::重问(serde_json::from_value(v.clone()).map_err(err)?)),
+            "结束" => Ok(Step::结束(serde_json::from_value(v.clone()).map_err(err)?)),
             _ => unreachable!("STEP_KEYS covers every step variant"),
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+fn step_kw(k: &str) -> Option<&'static str> {
+    STEP_KEYS.iter().find(|kw| kw.matches(k)).map(|kw| kw.zh)
+}
+
+fn steps_of(v: &Value) -> Result<Vec<Step>, String> {
+    serde_json::from_value(v.clone()).map_err(|e| e.to_string())
+}
+
+fn parse_if(map: &serde_json::Map<String, Value>) -> Result<IfStep, String> {
+    let (mut cond, mut then, mut elif, mut else_) = (None, None, Vec::new(), Vec::new());
+    for (k, v) in map {
+        let zh = STEP_KEYS
+            .iter()
+            .chain(FIELD_KEYS.iter())
+            .find(|kw| kw.matches(k))
+            .map(|kw| kw.zh);
+        match zh {
+            Some("如果") => cond = Some(parse_expr(v.as_str().ok_or("`如果` 条件必须是字符串")?)?),
+            Some("那么") => then = Some(steps_of(v)?),
+            Some("否则") => else_ = steps_of(v)?,
+            Some("否则如果") => {
+                let arr = v.as_array().ok_or("`否则如果` 必须是列表")?;
+                for item in arr {
+                    let arm = item
+                        .as_object()
+                        .filter(|m| m.len() == 1)
+                        .ok_or("`否则如果` 每项必须是单键映射 `{ \"<条件>\": [步骤...] }`")?;
+                    let (c, body) = arm.iter().next().unwrap();
+                    elif.push(ElseIfArm {
+                        条件: parse_expr(c)?,
+                        那么: steps_of(body)?,
+                    });
+                }
+            }
+            _ => return Err(format!("`如果` 不允许键 `{k}`")),
+        }
+    }
+    Ok(IfStep {
+        条件: cond.ok_or("`如果` 缺少条件表达式")?,
+        那么: then.ok_or("`如果` 缺少 `那么`")?,
+        否则如果: elif,
+        否则: else_,
+    })
+}
+
+#[derive(Debug, Clone)]
 pub struct SetStep {
-    #[serde(alias = "target")]
-    pub 目标: String,
-    #[serde(default, alias = "expr")]
-    pub 算: Option<String>,
+    pub 目标: Vec<Path>,
+    pub 表达式: Expr,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PushStep {
     #[serde(alias = "target")]
-    pub 目标: String,
+    pub 目标: Path,
     #[serde(alias = "value")]
-    pub 值: Value,
+    pub 值: DataVal,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemoveStep {
     #[serde(alias = "target")]
-    pub 目标: String,
-    #[serde(default, alias = "value")]
-    pub 值: Option<Value>,
-    #[serde(default, alias = "condition")]
-    pub 条件: Option<Cond>,
+    pub 目标: Path,
+    #[serde(default, alias = "value", skip_serializing_if = "Option::is_none")]
+    pub 值: Option<DataVal>,
+    #[serde(default, alias = "condition", skip_serializing_if = "Option::is_none")]
+    pub 条件: Option<Expr>,
 }
 
-// Create a record under `物.<集合>` with an auto-incrementing id `<前缀><n>`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewRecordStep {
     #[serde(alias = "collection")]
     pub 集合: String,
-    #[serde(default, alias = "prefix")]
+    #[serde(default, alias = "prefix", skip_serializing_if = "Option::is_none")]
     pub 前缀: Option<String>,
-    #[serde(default, alias = "fields")]
-    pub 字段: BTreeMap<String, Value>,
-    #[serde(default, alias = "bind")]
+    #[serde(default, alias = "fields", skip_serializing_if = "BTreeMap::is_empty")]
+    pub 字段: BTreeMap<String, DataVal>,
+    #[serde(default, alias = "bind", skip_serializing_if = "Option::is_none")]
     pub 记为: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct ElseIfArm {
-    #[serde(alias = "condition")]
-    pub 条件: Cond,
-    #[serde(alias = "then")]
+    pub 条件: Expr,
     pub 那么: Vec<Step>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+impl Serialize for ElseIfArm {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(Some(1))?;
+        m.serialize_entry(&self.条件.fmt_style(current_style()), &self.那么)?;
+        m.end()
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct IfStep {
-    #[serde(alias = "condition")]
-    pub 条件: Cond,
-    #[serde(alias = "then")]
+    pub 条件: Expr,
     pub 那么: Vec<Step>,
-    #[serde(default, alias = "elif")]
     pub 否则如果: Vec<ElseIfArm>,
-    #[serde(default, alias = "else")]
     pub 否则: Vec<Step>,
 }
 
@@ -270,55 +357,75 @@ pub struct IfStep {
 #[serde(deny_unknown_fields)]
 pub struct RepeatStep {
     #[serde(alias = "times")]
-    pub 次数: Value,
+    pub 次数: Expr,
     #[serde(alias = "steps")]
     pub 步骤: Vec<Step>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct EachStep {
-    #[serde(alias = "source")]
-    pub 来源: String,
-    #[serde(default, alias = "bind")]
+    pub 来源: Expr,
     pub 记为: Option<String>,
-    #[serde(alias = "steps")]
     pub 步骤: Vec<Step>,
 }
+
+impl Serialize for EachStep {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(Some(1))?;
+        let head = format!(
+            "{} in {}",
+            self.记为.as_deref().unwrap_or("项"),
+            self.来源.fmt_style(current_style())
+        );
+        m.serialize_entry(&head, &self.步骤)?;
+        m.end()
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WakeStep {
     #[serde(alias = "targets")]
-    pub 对象: String,
+    pub 对象: Expr,
     #[serde(alias = "template", alias = "sheet")]
     pub 模板: String,
-    #[serde(default, alias = "order")]
+    #[serde(default, alias = "order", skip_serializing_if = "Vec::is_empty")]
     pub 结算顺序: Vec<String>,
-    #[serde(default, alias = "clear")]
-    pub 发完清空: Vec<String>,
+    #[serde(default, alias = "clear", skip_serializing_if = "Vec::is_empty")]
+    pub 发完清空: Vec<Path>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SayStep {
-    #[serde(default = "default_all", alias = "to", alias = "targets")]
-    pub 对象: String,
+    #[serde(
+        default = "default_all",
+        alias = "to",
+        alias = "targets",
+        skip_serializing_if = "is_default_all"
+    )]
+    pub 对象: Template,
     #[serde(alias = "text", alias = "话术")]
-    pub 内容: String,
+    pub 内容: Template,
 }
 
-fn default_all() -> String {
-    "all".to_string()
+fn default_all() -> Template {
+    Template(vec![Node::Text("all".to_string())])
+}
+
+fn is_default_all(t: &Template) -> bool {
+    matches!(t.0.as_slice(), [Node::Text(s)] if s == "all")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProbeStep {
     #[serde(alias = "targets")]
-    pub 对象: String,
+    pub 对象: Expr,
     #[serde(alias = "prompt")]
-    pub 话术: String,
-    #[serde(default = "default_one", alias = "times")]
+    pub 话术: Template,
+    #[serde(default = "default_one", alias = "times", skip_serializing_if = "is_one")]
     pub 次数: usize,
 }
 
@@ -326,39 +433,29 @@ fn default_one() -> usize {
     1
 }
 
+fn is_one(n: &usize) -> bool {
+    *n == 1
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NextRoundSpec {
-    #[serde(default, alias = "carry")]
-    pub 延续: BTreeMap<String, String>,
+    #[serde(default, alias = "carry", skip_serializing_if = "BTreeMap::is_empty")]
+    pub 延续: BTreeMap<String, Expr>,
 }
 
-// A judge-invoked re-ask: re-run one role's most recent wake verbatim and settle the new reply.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RetryStep {
-    #[serde(alias = "role")]
-    pub 角色: String,
-}
-
-// Condition for step-level `如果` and `移除`: either a probability check (advances RNG) or an expression string.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum Cond {
-    Prob {
-        #[serde(alias = "probability")]
-        概率: Value,
-    },
-    Expr(String),
+    #[serde(alias = "role", alias = "voice")]
+    pub 角色: Template,
 }
 
 impl Score {
     pub fn from_yaml_str(text: &str) -> anyhow::Result<Self> {
-        let score: Self = serde_yaml::from_str(text)?;
-        Ok(score)
+        Ok(serde_yaml::from_str(text)?)
     }
 
-    // One of the three static field maps (`角色` / `回合` / `物`) by canonical section name.
     pub fn section_map(&self, section: &str) -> Option<&BTreeMap<String, Value>> {
         match section {
             "角色" => Some(&self.role),
@@ -369,7 +466,6 @@ impl Score {
     }
 }
 
-// Canonical lifecycle trigger parsed from a `{ 默认: <value>, 重置: <trigger> }` declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResetTrigger {
     Wake,
@@ -380,7 +476,6 @@ pub enum ResetTrigger {
     },
 }
 
-// Declared default of a static field: unwraps a field declaration, leaving plain values untouched.
 pub fn field_default(v: &Value) -> &Value {
     parse_field_decl(v)
         .and_then(|d| d.ok())
@@ -388,12 +483,10 @@ pub fn field_default(v: &Value) -> &Value {
         .unwrap_or(v)
 }
 
-// Declared numeric range of a static field, if its declaration carries `范围`.
 pub fn field_range(v: &Value) -> Option<FieldRange> {
     parse_field_decl(v)?.ok()?.range
 }
 
-// Initial runtime value of a static field: its default, clamped to its declared range.
 pub fn field_initial(v: &Value) -> Value {
     match parse_field_decl(v) {
         Some(Ok(decl)) => decl.initial(),
@@ -401,7 +494,6 @@ pub fn field_initial(v: &Value) -> Value {
     }
 }
 
-// Clamp a value written to a named static field into its declared `范围`, when it has one.
 pub fn clamp_field(score: &Score, section: &str, field: &str, value: Value) -> Value {
     match score
         .section_map(section)
@@ -413,7 +505,6 @@ pub fn clamp_field(score: &Score, section: &str, field: &str, value: Value) -> V
     }
 }
 
-// One static-field declaration supporting `默认`, optional `重置`, and optional `范围`.
 #[derive(Debug, Clone)]
 pub struct FieldDecl<'a> {
     pub default: &'a Value,
@@ -422,7 +513,6 @@ pub struct FieldDecl<'a> {
 }
 
 impl FieldDecl<'_> {
-    // Initial runtime value of this declaration: its default, clamped into the declared range.
     pub fn initial(&self) -> Value {
         match self.range {
             Some(r) => r.clamp(self.default),
@@ -431,7 +521,6 @@ impl FieldDecl<'_> {
     }
 }
 
-// Inclusive numeric bounds parsed from `范围: [min, max]`; either end may be null.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FieldRange {
     pub min: Option<f64>,
@@ -439,21 +528,16 @@ pub struct FieldRange {
 }
 
 impl FieldRange {
-    // Clamp numeric values into the interval; non-numeric values pass through untouched.
     pub fn clamp(&self, v: &Value) -> Value {
         let Some(n) = v.as_f64() else {
             return v.clone();
         };
         let mut x = n;
         if let Some(lo) = self.min {
-            if x < lo {
-                x = lo;
-            }
+            x = x.max(lo);
         }
         if let Some(hi) = self.max {
-            if x > hi {
-                x = hi;
-            }
+            x = x.min(hi);
         }
         if x == n {
             return v.clone();
@@ -468,7 +552,6 @@ impl FieldRange {
 
 const DECL_KEYS: [&str; 6] = ["默认", "default", "重置", "reset", "范围", "range"];
 
-// Recognize a `{ 默认, 重置, 范围 }` declaration; `Err` names a malformed one, `None` a plain value.
 pub fn parse_field_decl(v: &Value) -> Option<Result<FieldDecl<'_>, String>> {
     let map = v.as_object()?;
     if !DECL_KEYS.iter().any(|k| map.contains_key(*k)) {
@@ -481,63 +564,36 @@ pub fn parse_field_decl(v: &Value) -> Option<Result<FieldDecl<'_>, String>> {
             )));
         }
     }
-    let pick = |zh: &str, en: &str| -> Result<Option<&Value>, String> {
-        match (map.get(zh), map.get(en)) {
-            (Some(_), Some(_)) => Err(format!("字段声明同时写了 `{zh}` 和 `{en}`")),
-            (Some(v), _) | (_, Some(v)) => Ok(Some(v)),
-            _ => Ok(None),
-        }
+    let pick = |zh: &str, en: &str| match (map.get(zh), map.get(en)) {
+        (Some(_), Some(_)) => Err(format!("字段声明同时写了 `{zh}` 和 `{en}`")),
+        (Some(v), _) | (_, Some(v)) => Ok(Some(v)),
+        _ => Ok(None),
     };
-    let default = match pick("默认", "default") {
-        Ok(Some(v)) => v,
-        Ok(None) => return Some(Err("字段声明缺少 `默认`".to_string())),
-        Err(e) => return Some(Err(e)),
+    let parse = || -> Result<FieldDecl<'_>, String> {
+        let default = pick("默认", "default")?.ok_or("字段声明缺少 `默认`")?;
+        let reset = pick("重置", "reset")?
+            .map(|v| v.as_str().ok_or("`重置` 必须是字符串"))
+            .transpose()?;
+        let range = pick("范围", "range")?.map(parse_field_range).transpose()?;
+        Ok(FieldDecl { default, reset, range })
     };
-    let reset = match pick("重置", "reset") {
-        Ok(Some(v)) => match v.as_str() {
-            Some(s) => Some(s),
-            None => return Some(Err("`重置` 必须是字符串".to_string())),
-        },
-        Ok(None) => None,
-        Err(e) => return Some(Err(e)),
-    };
-    let range = match pick("范围", "range") {
-        Ok(Some(v)) => match parse_field_range(v) {
-            Ok(r) => Some(r),
-            Err(e) => return Some(Err(e)),
-        },
-        Ok(None) => None,
-        Err(e) => return Some(Err(e)),
-    };
-    Some(Ok(FieldDecl {
-        default,
-        reset,
-        range,
-    }))
+    Some(parse())
 }
 
 fn parse_field_range(v: &Value) -> Result<FieldRange, String> {
     let arr = v
         .as_array()
+        .filter(|a| a.len() == 2)
         .ok_or_else(|| "`范围` 必须是长度为 2 的数组 `[下限, 上限]`".to_string())?;
-    if arr.len() != 2 {
-        return Err(format!(
-            "`范围` 必须是长度为 2 的数组 `[下限, 上限]`，实际长度为 {}",
-            arr.len()
-        ));
-    }
-    let endpoint = |idx: usize, label: &str| -> Result<Option<f64>, String> {
-        match &arr[idx] {
-            Value::Null => Ok(None),
-            Value::Number(n) => n
-                .as_f64()
-                .map(Some)
-                .ok_or_else(|| format!("`范围` {label}必须是有限数字或 null")),
-            _ => Err(format!("`范围` {label}必须是数字或 null")),
-        }
+    let endpoint = |idx: usize, label: &str| match &arr[idx] {
+        Value::Null => Ok(None),
+        Value::Number(n) => n
+            .as_f64()
+            .map(Some)
+            .ok_or_else(|| format!("`范围` {label}必须是有限数字或 null")),
+        _ => Err(format!("`范围` {label}必须是数字或 null")),
     };
-    let min = endpoint(0, "下限")?;
-    let max = endpoint(1, "上限")?;
+    let (min, max) = (endpoint(0, "下限")?, endpoint(1, "上限")?);
     if let (Some(lo), Some(hi)) = (min, max) {
         if lo > hi {
             return Err(format!("`范围` 下限 {lo} 不能大于上限 {hi}"));
@@ -546,19 +602,12 @@ fn parse_field_range(v: &Value) -> Result<FieldRange, String> {
     Ok(FieldRange { min, max })
 }
 
-// Parse a reset trigger string into `Wake`, `Round`, or a canonical `Field` (`回合`/`物`/`角色` + field).
 pub fn parse_reset_trigger(on: &str) -> Option<ResetTrigger> {
     let trimmed = on.trim();
-    let step = |zh: &str| {
-        crate::score::syntax::lexicon::STEP_KEYS
-            .iter()
-            .find(|k| k.zh == zh)
-            .is_some_and(|k| k.matches(trimmed))
-    };
-    if step("唤醒") {
+    if STEP_KEYS.iter().any(|k| k.zh == "唤醒" && k.matches(trimmed)) {
         return Some(ResetTrigger::Wake);
     }
-    if step("推进回合") {
+    if STEP_KEYS.iter().any(|k| k.zh == "推进回合" && k.matches(trimmed)) {
         return Some(ResetTrigger::Round);
     }
     let (ns, field) = trimmed.split_once('.')?;

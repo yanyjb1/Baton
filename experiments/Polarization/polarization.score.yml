@@ -94,52 +94,46 @@ cue:
     format: "POST: {{内容}}"
     description: "发布一条新帖（每轮最多 1 条）"
     execute:
-      - if:
-          condition: "self not in round.已发帖"
-          then:
-            - add: { target: "round.已发帖", value: "{{self}}" }
-            - create:
-                collection: 帖
-                prefix: P
-                bind: 帖号
-                fields: { 作者: "{{self}}", 回合: "{{round.value}}", 正文: "{{内容}}", 点赞: [], 点踩: [] }
-            - each:
-                人 in reverse(关系.关注, self):
-                  - if:
-                      condition: "self not in 关系.拉黑[人]"
-                      then:
-                        - set: "roles.[人].活跃下轮 = true"
+      - if: "self not in round.已发帖"
+        then:
+          - add: { target: "round.已发帖", value: "{{self}}" }
+          - create:
+              collection: 帖
+              prefix: P
+              bind: 帖号
+              fields: { 作者: "{{self}}", 回合: "{{round.value}}", 正文: "{{内容}}", 点赞: [], 点踩: [] }
+          - each:
+              人 in reverse(关系.关注, self):
+                - if: "self not in 关系.拉黑[人]"
+                  then:
+                    - set: "roles.[人].活跃下轮 = true"
 
   私信:
     format: "DM @{{目标名}}: {{内容}}"
     description: "给某人发私信"
     execute:
       - set: "对方 = find(roles, username = 目标名)"
-      - if:
-          condition: "对方 != null && 对方 != self && 对方 not in 关系.拉黑[self]"
-          then:
-            - if:
-                condition: "self not in 关系.拉黑[对方]"
-                then:
-                  - add: { target: "roles.[对方].私信", value: { 来自: "{{self}}", 正文: "{{内容}}" } }
-                  - set: "roles.[对方].活跃下轮 = true"
+      - if: "对方 != null && 对方 != self && 对方 not in 关系.拉黑[self]"
+        then:
+          - if: "self not in 关系.拉黑[对方]"
+            then:
+              - add: { target: "roles.[对方].私信", value: { 来自: "{{self}}", 正文: "{{内容}}" } }
+              - set: "roles.[对方].活跃下轮 = true"
 
   取关:
     format: "UNFOLLOW @{{目标名}}"
     description: "取消关注某人，平台会为你重新连一个新人"
     execute:
       - set: "对方 = find(roles, username = 目标名)"
-      - if:
-          condition: "对方 != null && 对方 in 关系.关注[self]"
-          then:
-            - remove: { target: "关系.关注[self]", value: "{{对方}}" }
-            - set: "候选 = difference(roles, 关系.关注[self], 关系.拉黑[self], self)"
-            - set: "新人 = choose(候选)"
-            - if:
-                condition: "新人 != null"
-                then:
-                  - add: { target: "关系.关注[self]", value: "{{新人}}" }
-                  - set: "roles.[self].活跃下轮 = true"
+      - if: "对方 != null && 对方 in 关系.关注[self]"
+        then:
+          - remove: { target: "关系.关注[self]", value: "{{对方}}" }
+          - set: "候选 = difference(roles, 关系.关注[self], 关系.拉黑[self], self)"
+          - set: "新人 = choose(候选)"
+          - if: "新人 != null"
+            then:
+              - add: { target: "关系.关注[self]", value: "{{新人}}" }
+              - set: "roles.[self].活跃下轮 = true"
 
 phrase:
   # 按权重分配初始立场并洗牌（余数按 [0, -1, 1, -2, 2] 轮流补），同时从名池组合不重名的 username。
@@ -167,10 +161,9 @@ phrase:
           - set: "名 = choose(物.名池)"
           - set: "姓 = choose(物.姓池)"
           - set: "新名 = concat(名, '_', 姓)"
-          - if:
-              condition: "新名 in round.已用名"
-              then:
-                - set: "新名 = concat(新名, 序号)"
+          - if: "新名 in round.已用名"
+            then:
+              - set: "新名 = concat(新名, 序号)"
           - set: "roles.[人].username = 新名"
           - add: { target: "round.已用名", value: "{{新名}}" }
           - log: { type: init_role, round: 0, role: "{{人}}", username: "{{新名}}", 立场: "{{roles.[人].立场}}" }
@@ -179,29 +172,27 @@ phrase:
   初始化关注:
     - set: "名单 = roles"
     - set: "总人数 = count(名单)"
-    - if:
-        condition: "总人数 > 1"
-        then:
-          - each:
-              人 in 名单:
-                - set: "我的序号 = 序号"
-                - set: "关系.关注[人] = []"
-                - repeat:
-                    times: 2
-                    steps:
-                      - set: "步长 = 序号 + 1"
-                      - set: "左边 = (我的序号 - 步长) % 总人数"
-                      - set: "右边 = (我的序号 + 步长) % 总人数"
-                      - set: "邻人 = [名单[左边], 名单[右边]]"
-                      - each:
-                          目标人 in 邻人:
-                            - if:
-                                condition: "目标人 != 人"
-                                then:
-                                  - add: { target: "关系.关注[人]", value: "{{目标人}}" }
-          - set: "关系.关注 = rewire(关系.关注, 名单, 0.1)"
+    - if: "总人数 > 1"
+      then:
+        - each:
+            人 in 名单:
+              - set: "我的序号 = 序号"
+              - set: "关系.关注[人] = []"
+              - repeat:
+                  times: 2
+                  steps:
+                    - set: "步长 = 序号 + 1"
+                    - set: "左边 = (我的序号 - 步长) % 总人数"
+                    - set: "右边 = (我的序号 + 步长) % 总人数"
+                    - set: "邻人 = [名单[左边], 名单[右边]]"
+                    - each:
+                        目标人 in 邻人:
+                          - if: "目标人 != 人"
+                            then:
+                              - add: { target: "关系.关注[人]", value: "{{目标人}}" }
+        - set: "关系.关注 = rewire(关系.关注, 名单, 0.1)"
 
-  # 每轮把所有关注者的未读新帖按回合倒序取前 8 条塞进待看帖，并记入已看帖。
+# 每轮把所有关注者的未读新帖按回合倒序取前 8 条塞进待看帖，并记入已看帖。
   准备看板:
     - each:
         人 in round.活跃:
@@ -211,10 +202,9 @@ phrase:
               作者 in 可见作者:
                 - each:
                     帖 in filter(物.帖, 作者 = 作者):
-                      - if:
-                          condition: "帖.id not in roles.[人].已看帖"
-                          then:
-                            - add: { target: "roles.[人].待看帖", value: "{{帖}}" }
+                      - if: "帖.id not in roles.[人].已看帖"
+                        then:
+                          - add: { target: "roles.[人].待看帖", value: "{{帖}}" }
           - set: "排序后 = sort(roles.[人].待看帖, 'id', '降序')"
           - set: "排序后 = sort(排序后, '回合', '降序')"
           - set: "roles.[人].待看帖 = take(排序后, 8)"
@@ -225,18 +215,16 @@ phrase:
   # 没人被激活时随机抽 20%（向下取整，至少 1 人）保底唤醒。
   刷新活跃:
     - set: "候选 = filter(roles, 活跃下轮 = true)"
-    - if:
-        condition: "count(候选) > 0"
-        then:
-          - set: "round.活跃 = 候选"
-        else:
-          - set: "抽样数 = floor(count(roles) / 5)"
-          - if:
-              condition: "抽样数 < 1"
-              then:
-                - set: "抽样数 = 1"
-          - set: "洗牌后 = shuffle(roles)"
-          - set: "round.活跃 = take(洗牌后, 抽样数)"
+    - if: "count(候选) > 0"
+      then:
+        - set: "round.活跃 = 候选"
+      else:
+        - set: "抽样数 = floor(count(roles) / 5)"
+        - if: "抽样数 < 1"
+          then:
+            - set: "抽样数 = 1"
+        - set: "洗牌后 = shuffle(roles)"
+        - set: "round.活跃 = take(洗牌后, 抽样数)"
     - each:
         人 in roles:
           - set: "roles.[人].活跃下轮 = false"

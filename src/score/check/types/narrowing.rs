@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use crate::score::syntax::expr::{BinOp, CallArg, Expr};
-use crate::score::syntax::path::is_local;
+use crate::score::syntax::path::Path;
 
 use super::env::TypeEnv;
 use super::path::lookup_path;
@@ -37,17 +37,16 @@ pub(super) fn apply_narrowing(
     }
 }
 
-// Mark `p` non-null in the branch `present` and null in the sibling branch.
 fn narrow_present(
-    p: &str,
+    p: &Path,
     env: &TypeEnv,
     present: &mut BTreeMap<String, Ty>,
     absent: &mut BTreeMap<String, Ty>,
 ) {
-    if !is_local(p) {
+    let Some(name) = p.as_local() else {
         return;
-    }
+    };
     let cur = lookup_path(p, env, present);
-    present.insert(p.to_string(), cur.non_null());
-    absent.insert(p.to_string(), Ty::Null);
+    present.insert(name.to_string(), cur.non_null());
+    absent.insert(name.to_string(), Ty::Null);
 }

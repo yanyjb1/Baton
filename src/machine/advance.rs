@@ -6,12 +6,12 @@ use anyhow::Result;
 use serde_json::{json, Value};
 
 use crate::machine::emit::{relation_logs, Call, CallVerb, LogData, Output};
-use crate::machine::eval::path::{read_path, write_path};
-use crate::machine::eval::reply::format_action_menu;
-use crate::machine::eval::source::{resolve_data_value, resolve_source, resolve_value};
-use crate::machine::eval::template::render_template;
+use crate::machine::eval::expr::eval_expr_read;
+use crate::machine::eval::path::write_path;
+use crate::machine::eval::source::{eval_data, resolve_source};
+use crate::machine::eval::template::{render_template, render_wake_template};
 use crate::machine::exec::block::BlockTable;
-use crate::machine::exec::step::cond::{eval_cond, merged_locals};
+use crate::machine::exec::step::cond::{eval_cond, eval_step_expr, merged_locals};
 use crate::machine::exec::step::func::exec_func_call_step;
 use crate::machine::exec::step::mutate::exec_mut_step;
 use crate::machine::ops::value::as_num;
@@ -20,15 +20,12 @@ use crate::machine::state::checkpoint::{
     LoopState, PendingRetry, PendingWake,
 };
 use crate::score::ast::step::Branch;
-use crate::score::schema::{clamp_field, Score, Step, TemplateSpec, WakeStep};
-use crate::score::syntax::brace;
+use crate::score::schema::{clamp_field, CallTarget, Score, Step, TemplateSpec, WakeStep};
 
-// Advance from the current frame. Returns either a terminal call, or one log surfaced for the host.
 pub(crate) fn advance(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Result<Output> {
     advance_inner(score, blocks, cp)
 }
 
-// Push a log into the buffer and park so the host can echo the state, then re-enter via `drain`.
 fn park(cp: &mut Checkpoint, log: LogData) -> Output {
     cp.pending_logs.push_back(log);
     Output {
@@ -37,7 +34,6 @@ fn park(cp: &mut Checkpoint, log: LogData) -> Output {
     }
 }
 
-// Pop one buffered log as the surfaced event; None when the buffer is empty.
 pub(crate) fn drain(cp: &mut Checkpoint) -> Option<LogData> {
     cp.pending_logs.pop_front()
 }
@@ -49,7 +45,6 @@ fn call(verb: CallVerb) -> Output {
     }
 }
 
-// Buffer a batch of relation deltas and surface the first one, or pass when logging is off.
 fn flush_relations(
     cp: &mut Checkpoint,
     rel_log: Vec<crate::machine::exec::step::mutate::RelationDelta>,
@@ -68,7 +63,6 @@ fn flush_relations(
     })
 }
 
-// Suffix of the block id a nested branch frame runs under.
 fn branch_id(block_id: &str, step_idx: usize, branch: Branch) -> String {
     format!("{block_id}.{step_idx}.{}", branch.id())
 }
@@ -98,7 +92,6 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
             continue;
         }
 
-        // Borrow the step in place; do not clone the whole (possibly nested) Step tree on every dispatch.
         let mut scope = merged_locals(&cp.pc_stack);
         let fail = |e: String| anyhow::anyhow!("{block_id}[{step_idx}]: {e}");
 
@@ -133,7 +126,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 }
             }
             Step::重复(s) => {
-                let max = as_num(&resolve_value(cp, &s.次数, &scope))
+                let max = as_num(&eval_step_expr(cp, &s.次数, &scope).map_err(fail)?)
                     .unwrap_or(0.0)
                     .max(0.0) as usize;
                 cp.pc_stack[top_idx].step_idx += 1;
@@ -148,7 +141,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 }
             }
             Step::遍历(s) => {
-                let items = resolve_source(cp, &s.来源, &scope);
+                let items = resolve_source(cp, &s.来源, &scope).map_err(fail)?;
                 let bind = s.记为.clone().unwrap_or_else(|| "项".into());
                 cp.pc_stack[top_idx].step_idx += 1;
                 if let Some(first) = items.first().cloned() {
@@ -166,26 +159,25 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     );
                 }
             }
-            Step::调用(target) => {
+            Step::调用(CallTarget::Func { name, args }) => {
                 let mut rel_log = Vec::new();
-                let called_func =
-                    exec_func_call_step(score, cp, target, &scope, &mut rel_log).map_err(fail)?;
+                exec_func_call_step(score, cp, name, args, &scope, &mut rel_log).map_err(fail)?;
                 cp.pc_stack[top_idx].step_idx += 1;
-                if called_func {
-                    if let Some(out) = flush_relations(cp, rel_log) {
-                        return Ok(out);
-                    }
-                } else {
-                    push_frame(cp, &format!("seg:{target}"), scope);
+                if let Some(out) = flush_relations(cp, rel_log) {
+                    return Ok(out);
                 }
             }
+            Step::调用(CallTarget::Segment(target)) => {
+                cp.pc_stack[top_idx].step_idx += 1;
+                push_frame(cp, &format!("seg:{target}"), scope);
+            }
             Step::记录(data) => {
-                let rendered = resolve_data_value(cp, data, &scope);
+                let rendered = eval_data(&score.templates, cp, data, &scope).map_err(fail)?;
                 cp.pc_stack[top_idx].step_idx += 1;
                 return Ok(park(cp, LogData::Record(rendered)));
             }
             Step::唤醒(w) => {
-                let (args, role_list) = build_wake_args(score, cp, w, &scope);
+                let (args, role_list) = build_wake_args(score, cp, w, &scope).map_err(fail)?;
                 cp.pc_stack[top_idx].step_idx += 1;
                 if role_list.is_empty() {
                     return Ok(park(
@@ -202,10 +194,9 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                     score
                         .templates
                         .get(&w.模板)
-                        .map(|t| brace::action_refs(&t.唱词))
+                        .map(|t| t.唱词.action_refs())
                         .unwrap_or_default()
                 };
-                // Reset wake-scoped fields before clearing the per-wake inbox payloads.
                 reset_on_wake(score, cp);
                 for path in &w.发完清空 {
                     let clear_val = declared_default(score, path).unwrap_or_else(|| json!([]));
@@ -225,8 +216,8 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 return Ok(call(CallVerb::Wake(args)));
             }
             Step::说(s) => {
-                let to = render_template(&score.templates, cp, &s.对象, &scope);
-                let text = render_template(&score.templates, cp, &s.内容, &scope);
+                let to = render_template(&score.templates, cp, &s.对象, &scope).map_err(fail)?;
+                let text = render_template(&score.templates, cp, &s.内容, &scope).map_err(fail)?;
                 cp.pc_stack[top_idx].step_idx += 1;
                 if to != "all" && !cp.roles.contains_key(&to) {
                     return Ok(park(
@@ -242,6 +233,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
             }
             Step::探针(p) => {
                 let who: Vec<String> = resolve_source(cp, &p.对象, &scope)
+                    .map_err(fail)?
                     .into_iter()
                     .filter_map(|v| v.as_str().map(String::from))
                     .filter(|name| cp.roles.contains_key(name))
@@ -250,7 +242,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 if who.is_empty() {
                     continue;
                 }
-                let ask = render_template(&score.templates, cp, &p.话术, &scope);
+                let ask = render_template(&score.templates, cp, &p.话术, &scope).map_err(fail)?;
                 let times = p.次数.max(1);
                 return Ok(call(CallVerb::Probe {
                     who,
@@ -259,16 +251,13 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 }));
             }
             Step::推进回合(spec) => {
-                // Capture carried-over fields before resetting round-scoped variables for the next round.
-                let carried: BTreeMap<String, Value> = spec
-                    .as_ref()
-                    .map(|s| {
-                        s.延续
-                            .iter()
-                            .map(|(dst, src)| (dst.clone(), read_path(cp, src, &scope)))
-                            .collect()
-                    })
-                    .unwrap_or_default();
+                let mut carried = BTreeMap::new();
+                if let Some(s) = spec {
+                    for (dst, src) in &s.延续 {
+                        let val = eval_expr_read(cp, src, &scope).map_err(fail)?;
+                        carried.insert(dst.clone(), val);
+                    }
+                }
                 let old_round = cp.round_vars.clone();
                 cp.round_vars = unwrap_default_map(&score.round);
                 for (k, v) in carried {
@@ -280,7 +269,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 return Ok(call(CallVerb::NextRound));
             }
             Step::重问(r) => {
-                let role = render_template(&score.templates, cp, &r.角色, &scope);
+                let role = render_template(&score.templates, cp, &r.角色, &scope).map_err(fail)?;
                 let action_order = cp.last_wake.get(&role).cloned().unwrap_or_default();
                 cp.pending_retry = Some(PendingRetry {
                     role: role.clone(),
@@ -297,7 +286,6 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
     }
 }
 
-// Continue or close the loop owned by frame `top_idx`; returns true when restarted.
 fn advance_loop(cp: &mut Checkpoint, top_idx: usize) -> bool {
     let next = match cp.pc_stack[top_idx].loop_state.take() {
         Some(LoopState::Repeat { current, max }) if current + 1 < max => {
@@ -356,7 +344,6 @@ fn push_loop_frame(
     });
 }
 
-// Propagate mutations to variables that already existed in the parent frame, skipping loop headers.
 fn write_back_locals(parent: &mut Frame, child: &Frame, loop_bind: Option<&str>) {
     for (k, v) in &child.locals {
         if k == "序号" || loop_bind == Some(k.as_str()) {
@@ -368,28 +355,27 @@ fn write_back_locals(parent: &mut Frame, child: &Frame, loop_bind: Option<&str>)
     }
 }
 
-// Expand `{{动作.NAME}}` menus, then render each target's prompt from the template body.
 fn build_wake_args(
     score: &Score,
     cp: &mut Checkpoint,
     w: &WakeStep,
     scope: &BTreeMap<String, Value>,
-) -> (BTreeMap<String, String>, Vec<String>) {
+) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
     let mut out = BTreeMap::new();
     let Some(tpl) = score.templates.get(&w.模板) else {
-        return (out, Vec::new());
+        return Ok((out, Vec::new()));
     };
-    let targets = resolve_source(cp, &w.对象, scope);
+    let targets = resolve_source(cp, &w.对象, scope)?;
     let mut seen = HashSet::with_capacity(targets.len());
     let mut ordered = Vec::new();
     for name in targets.iter().filter_map(Value::as_str) {
         if !cp.roles.contains_key(name) || !seen.insert(name) {
             continue;
         }
-        render_wake_for(name, score, cp, tpl, scope, &mut out);
+        render_wake_for(name, score, cp, tpl, scope, &mut out)?;
         ordered.push(name.to_string());
     }
-    (out, ordered)
+    Ok((out, ordered))
 }
 
 fn render_wake_for(
@@ -399,7 +385,7 @@ fn render_wake_for(
     tpl: &TemplateSpec,
     scope: &BTreeMap<String, Value>,
     out: &mut BTreeMap<String, String>,
-) {
+) -> Result<(), String> {
     let mut rscope = scope.clone();
     rscope.insert("role".into(), json!(role_name));
     if let Some(param) = tpl.参数.first() {
@@ -407,24 +393,7 @@ fn render_wake_for(
             rscope.insert(param.clone(), role_val.clone());
         }
     }
-    let rendered = render_template(&score.templates, cp, &tpl.唱词, &rscope);
-    out.insert(role_name.to_string(), expand_action_menus(score, &rendered));
-}
-
-fn expand_action_menus(score: &Score, body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    for piece in brace::pieces(body) {
-        out.push_str(piece.text);
-        let Some(tag) = piece.tag else {
-            break;
-        };
-        if let Some(name) = brace::action_name(tag).and_then(|n| score.actions.get(n.trim())) {
-            out.push_str(&format_action_menu(name));
-        } else {
-            out.push_str("{{");
-            out.push_str(piece.raw);
-            out.push_str("}}");
-        }
-    }
-    out
+    let rendered = render_wake_template(&score.templates, &score.actions, cp, &tpl.唱词, &rscope)?;
+    out.insert(role_name.to_string(), rendered);
+    Ok(())
 }

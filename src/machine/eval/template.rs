@@ -1,133 +1,115 @@
-// Template rendering: expand placeholders, nested `{{模板.*}}` calls, and `{{遍历}}/{{如果}}` blocks.
+// Typed template renderer: evaluate `Node::Expr`, `Node::Action`, `Node::TemplateCall`, and blocks.
 use std::collections::BTreeMap;
 
-use serde_json::{json, Value};
+use serde_json::json;
 
-use crate::machine::eval::expr::{eval_expr_str, truthy};
-use crate::machine::eval::path::read_path;
-use crate::machine::eval::source::{eval_call, resolve_source_read, resolve_value, Scope};
+use crate::machine::eval::expr::{eval_expr_read, truthy};
+use crate::machine::eval::reply::format_action_menu;
+use crate::machine::eval::source::{resolve_source_read, Scope};
 use crate::machine::ops::value::value_to_display;
 use crate::machine::state::checkpoint::Checkpoint;
-use crate::score::schema::TemplateSpec;
-use crate::score::syntax::brace;
-use crate::score::syntax::expr::split_args;
-use crate::score::syntax::template::{parse, Node};
+use crate::score::schema::{ActionSpec, TemplateSpec};
+use crate::score::syntax::template::{Node, Template};
 
 const MAX_TEMPLATE_DEPTH: usize = 8;
 
-// Render a template body by expanding placeholders, nested `{{模板.*}}` calls, and `{{遍历}}/{{如果}}` blocks.
 pub fn render_template(
     templates: &BTreeMap<String, TemplateSpec>,
     cp: &Checkpoint,
-    body: &str,
+    tpl: &Template,
     scope: &Scope,
-) -> String {
-    render_with_depth(templates, cp, body, scope, 0)
+) -> Result<String, String> {
+    render_with_actions(templates, None, cp, tpl, scope, 0)
 }
 
-fn render_with_depth(
+pub fn render_wake_template(
     templates: &BTreeMap<String, TemplateSpec>,
+    actions: &BTreeMap<String, ActionSpec>,
     cp: &Checkpoint,
-    body: &str,
+    tpl: &Template,
+    scope: &Scope,
+) -> Result<String, String> {
+    render_with_actions(templates, Some(actions), cp, tpl, scope, 0)
+}
+
+fn render_with_actions(
+    templates: &BTreeMap<String, TemplateSpec>,
+    actions: Option<&BTreeMap<String, ActionSpec>>,
+    cp: &Checkpoint,
+    tpl: &Template,
     scope: &Scope,
     depth: usize,
-) -> String {
+) -> Result<String, String> {
     if depth > MAX_TEMPLATE_DEPTH {
-        return String::new();
+        return Ok(String::new());
     }
-    let Ok(nodes) = parse(body) else {
-        return String::new();
-    };
-    render_nodes(templates, cp, &nodes, scope, depth)
+    render_nodes(templates, actions, cp, &tpl.0, scope, depth)
 }
 
 fn render_nodes(
     templates: &BTreeMap<String, TemplateSpec>,
+    actions: Option<&BTreeMap<String, ActionSpec>>,
     cp: &Checkpoint,
     nodes: &[Node],
     scope: &Scope,
     depth: usize,
-) -> String {
+) -> Result<String, String> {
     let mut out = String::new();
     for node in nodes {
         match node {
             Node::Text(t) => out.push_str(t),
-            Node::Placeholder(k) => out.push_str(&resolve_token(templates, cp, k, scope, depth)),
+            Node::Expr(e) => {
+                let val = eval_expr_read(cp, e, scope)?;
+                out.push_str(&value_to_display(&val));
+            }
+            Node::Action(name) => {
+                if let Some(spec) = actions.and_then(|m| m.get(name)) {
+                    out.push_str(&format_action_menu(spec));
+                } else {
+                    out.push_str(&format!("{{{{动作.{name}}}}}"));
+                }
+            }
+            Node::TemplateCall { name, args } => {
+                if let Some(tpl) = templates.get(name) {
+                    let mut inner = scope.clone();
+                    for (param, arg_expr) in tpl.参数.iter().zip(args.iter()) {
+                        inner.insert(param.clone(), eval_expr_read(cp, arg_expr, scope)?);
+                    }
+                    let rendered =
+                        render_with_actions(templates, actions, cp, &tpl.唱词, &inner, depth + 1)?;
+                    out.push_str(rendered.trim_end_matches('\n'));
+                }
+            }
             Node::If {
                 cond,
                 then_nodes,
                 elif_branches,
                 else_nodes,
             } => {
-                let branch = if eval_cond_str(cp, cond, scope) {
+                let branch = if truthy(&eval_expr_read(cp, cond, scope)?) {
                     then_nodes
                 } else {
-                    elif_branches
-                        .iter()
-                        .find(|(c, _)| eval_cond_str(cp, c, scope))
-                        .map(|(_, nodes)| nodes)
-                        .unwrap_or(else_nodes)
+                    let mut picked = None;
+                    for (c, b) in elif_branches {
+                        if truthy(&eval_expr_read(cp, c, scope)?) {
+                            picked = Some(b);
+                            break;
+                        }
+                    }
+                    picked.unwrap_or(else_nodes)
                 };
-                out.push_str(&render_nodes(templates, cp, branch, scope, depth));
+                out.push_str(&render_nodes(templates, actions, cp, branch, scope, depth)?);
             }
             Node::Each { source, bind, body } => {
-                let items = resolve_source_read(cp, source, scope);
+                let items = resolve_source_read(cp, source, scope)?;
                 for (i, item) in items.into_iter().enumerate() {
                     let mut inner = scope.clone();
                     inner.insert("序号".to_string(), json!(i));
                     inner.insert(bind.clone(), item);
-                    out.push_str(&render_nodes(templates, cp, body, &inner, depth));
+                    out.push_str(&render_nodes(templates, actions, cp, body, &inner, depth)?);
                 }
             }
         }
     }
-    out
-}
-
-fn resolve_token(
-    templates: &BTreeMap<String, TemplateSpec>,
-    cp: &Checkpoint,
-    key: &str,
-    scope: &Scope,
-    depth: usize,
-) -> String {
-    // `{{动作.*}}` stays verbatim so `expand_action_menus` substitutes it after variable expansion.
-    if brace::action_name(key).is_some() {
-        return format!("{{{{{key}}}}}");
-    }
-    if let Some(rest) = brace::template_name(key) {
-        if let Some(rendered) = eval_template_call(templates, cp, rest, scope, depth) {
-            return rendered;
-        }
-    }
-    if let Some(v) = eval_call(cp, key, scope) {
-        return value_to_display(&v);
-    }
-    value_to_display(&read_path(cp, key, scope))
-}
-
-fn eval_template_call(
-    templates: &BTreeMap<String, TemplateSpec>,
-    cp: &Checkpoint,
-    expr: &str,
-    scope: &Scope,
-    depth: usize,
-) -> Option<String> {
-    let (name, args_raw) = match expr.find('(') {
-        Some(open) if expr.ends_with(')') => (expr[..open].trim(), &expr[open + 1..expr.len() - 1]),
-        _ => (expr.trim(), ""),
-    };
-    let tpl = templates.get(name)?;
-    let mut inner = scope.clone();
-    for (param, raw_arg) in tpl.参数.iter().zip(split_args(args_raw)) {
-        let val = resolve_value(cp, &Value::String(raw_arg.trim().to_string()), scope);
-        inner.insert(param.clone(), val);
-    }
-    let rendered = render_with_depth(templates, cp, &tpl.唱词, &inner, depth + 1);
-    Some(rendered.trim_end_matches('\n').to_string())
-}
-
-// Evaluate an inline template condition string via the shared expression parser.
-fn eval_cond_str(cp: &Checkpoint, cond: &str, scope: &Scope) -> bool {
-    truthy(&eval_expr_str(cp, cond, scope))
+    Ok(out)
 }

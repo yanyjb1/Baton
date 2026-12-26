@@ -1,5 +1,6 @@
 // Step tree navigation shared by static checks, block indexing, and the inline interpreter.
-use crate::score::schema::Step;
+use crate::score::schema::{CallTarget, Step};
+use crate::score::syntax::expr::Expr;
 
 // Which child step block a compound step owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,7 +12,6 @@ pub enum Branch {
 }
 
 impl Branch {
-    // Chinese location suffix used in check diagnostics.
     pub fn loc(self) -> String {
         match self {
             Branch::Then => "那么".to_string(),
@@ -21,7 +21,6 @@ impl Branch {
         }
     }
 
-    // Block-id suffix used by `BlockTable`.
     pub fn id(self) -> String {
         match self {
             Branch::Then => "then".to_string(),
@@ -58,5 +57,28 @@ pub fn walk<'a>(steps: &'a [Step], ctx: &str, visit: &mut impl FnMut(&'a Step, &
         for (branch, kids) in children(step) {
             walk(kids, &format!("{loc}.{}", branch.loc()), visit);
         }
+    }
+}
+
+// Visit every expression embedded in read-only inline positions of a step (excluding child blocks).
+pub fn visit_inline_exprs(step: &Step, f: &mut impl FnMut(&Expr)) {
+    match step {
+        Step::加入(s) => s.值.visit_exprs(f),
+        Step::移除(s) => {
+            if let Some(v) = &s.值 {
+                v.visit_exprs(f);
+            }
+        }
+        Step::记录(v) => v.visit_exprs(f),
+        Step::新建(s) => s.字段.values().for_each(|v| v.visit_exprs(f)),
+        Step::说(s) => {
+            s.对象.visit_exprs(f);
+            s.内容.visit_exprs(f);
+        }
+        Step::探针(p) => p.话术.visit_exprs(f),
+        Step::重问(r) => r.角色.visit_exprs(f),
+        Step::推进回合(Some(spec)) => spec.延续.values().for_each(|e| e.visit(f)),
+        Step::调用(CallTarget::Func { args, .. }) => args.iter().for_each(|a| a.expr().visit(f)),
+        _ => {}
     }
 }

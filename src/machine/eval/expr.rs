@@ -1,10 +1,10 @@
-// One expression evaluator parameterized by host (read-only vs mutating), plus query helpers.
+// One expression evaluator over typed `Expr` ASTs parameterized by host (read-only vs mutating).
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
 pub use crate::machine::ops::value::truthy;
-pub use crate::score::syntax::expr::{parse_call, parse_expr, BinOp, CallArg, Expr, UnaryOp};
+pub use crate::score::syntax::expr::{BinOp, CallArg, Expr, UnaryOp};
 
 use crate::machine::eval::path::{read_path, Scope};
 use crate::machine::ops::dispatch::call_op;
@@ -13,14 +13,12 @@ use crate::machine::ops::value::{as_num, num_json};
 use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::syntax::lexicon::{resolve_op, OpId};
 
-// Evaluation host: checkpoint reads, the RNG sink, and optional user-function dispatch.
 pub(crate) trait Host {
     fn cp(&self) -> &Checkpoint;
     fn rng(&mut self) -> &mut Rng;
-    fn call_func(&mut self, name: &str, args: &[Value]) -> Option<Result<Value, String>>;
+    fn call_func(&mut self, name: &str, args: &[Value], scope: &Scope) -> Option<Result<Value, String>>;
 }
 
-// Read-only host: a borrowed checkpoint plus a scratch RNG that never advances seed state.
 pub(crate) struct Pure<'a> {
     pub cp: &'a Checkpoint,
     pub rng: &'a mut Rng,
@@ -33,22 +31,39 @@ impl Host for Pure<'_> {
     fn rng(&mut self) -> &mut Rng {
         self.rng
     }
-    fn call_func(&mut self, _: &str, _: &[Value]) -> Option<Result<Value, String>> {
+    fn call_func(&mut self, _: &str, _: &[Value], _: &Scope) -> Option<Result<Value, String>> {
         None
     }
 }
 
-// Evaluate a read-only expression string (conditions, templates); RNG stays untouched.
-pub fn eval_expr_str(cp: &Checkpoint, input: &str, scope: &Scope) -> Value {
-    eval_expr_str_checked(cp, input, scope).unwrap_or(Value::Null)
-}
-
-// Evaluate a read-only expression string, returning runtime errors (e.g. division by zero).
-pub fn eval_expr_str_checked(cp: &Checkpoint, input: &str, scope: &Scope) -> Result<Value, String> {
-    let expr = parse_expr(input)?;
+// Evaluate a parsed read-only expression (templates, data payloads, dynamic path indices); RNG stays untouched.
+pub fn eval_expr_read(cp: &Checkpoint, expr: &Expr, scope: &Scope) -> Result<Value, String> {
     let mut rng = cp.rng.clone();
     let mut host = Pure { cp, rng: &mut rng };
-    eval_expr(&mut host, &expr, scope)
+    eval_expr(&mut host, expr, scope)
+}
+
+struct MutCp<'a>(&'a mut Checkpoint);
+
+impl Host for MutCp<'_> {
+    fn cp(&self) -> &Checkpoint {
+        self.0
+    }
+    fn rng(&mut self) -> &mut Rng {
+        &mut self.0.rng
+    }
+    fn call_func(&mut self, _: &str, _: &[Value], _: &Scope) -> Option<Result<Value, String>> {
+        None
+    }
+}
+
+// Evaluate an expression that may advance `cp.rng` (conditions, repeat counts, collection sources).
+pub(crate) fn eval_expr_cp(
+    cp: &mut Checkpoint,
+    expr: &Expr,
+    scope: &Scope,
+) -> Result<Value, String> {
+    eval_expr(&mut MutCp(cp), expr, scope)
 }
 
 pub(crate) fn eval_expr<H: Host>(
@@ -173,9 +188,7 @@ fn eval_call<H: Host>(
     match resolve_op(name) {
         Some(OpId::Exists) => {
             let hit = match args.first() {
-                Some(CallArg::Expr(e)) | Some(CallArg::Named { value: e, .. }) => {
-                    !eval_expr(host, e, scope)?.is_null()
-                }
+                Some(a) => !eval_expr(host, a.expr(), scope)?.is_null(),
                 None => false,
             };
             Ok(json!(hit))
@@ -188,12 +201,9 @@ fn eval_call<H: Host>(
         _ => {
             let mut vals = Vec::with_capacity(args.len());
             for a in args {
-                let e = match a {
-                    CallArg::Expr(e) | CallArg::Named { value: e, .. } => e,
-                };
-                vals.push(eval_expr(host, e, scope)?);
+                vals.push(eval_expr(host, a.expr(), scope)?);
             }
-            if let Some(res) = host.call_func(name, &vals) {
+            if let Some(res) = host.call_func(name, &vals, scope) {
                 return res;
             }
             let val = match resolve_op(name) {
@@ -210,8 +220,8 @@ pub(crate) fn eval_filter_args<H: Host>(
     args: &[CallArg],
     scope: &Scope,
 ) -> Result<Value, String> {
-    let base_name = match args.first() {
-        Some(CallArg::Expr(Expr::Path(p))) => p.as_str(),
+    let base_path = match args.first() {
+        Some(CallArg::Expr(Expr::Path(p))) => p,
         _ => return Ok(Value::Array(vec![])),
     };
     let mut conds: BTreeMap<String, Value> = BTreeMap::new();
@@ -223,7 +233,9 @@ pub(crate) fn eval_filter_args<H: Host>(
                     Expr::Path(p) => {
                         let resolved = read_path(host.cp(), p, scope);
                         if resolved.is_null() {
-                            Value::String(p.clone())
+                            p.as_local()
+                                .map(|s| Value::String(s.to_string()))
+                                .unwrap_or(Value::Null)
                         } else {
                             resolved
                         }
@@ -236,7 +248,7 @@ pub(crate) fn eval_filter_args<H: Host>(
         }
     }
     let mut out = Vec::new();
-    for (props, item) in crate::machine::eval::source::filter_candidates(host.cp(), base_name, scope)
+    for (props, item) in crate::machine::eval::source::filter_candidates(host.cp(), base_path, scope)
     {
         if conds_match(&props, &conds) && preds_match(host, &props, &preds, scope) {
             out.push(item);
@@ -246,18 +258,16 @@ pub(crate) fn eval_filter_args<H: Host>(
 }
 
 fn conds_match(props: &Value, conds: &BTreeMap<String, Value>) -> bool {
-    conds.iter().all(|(k, want)| value_matches(props, k, want))
-}
-
-// One named condition: object fields match by key, else the whole role-name value matches.
-fn value_matches(props: &Value, key: &str, want: &Value) -> bool {
-    match props.as_object() {
-        Some(map) => map.get(key).unwrap_or(&Value::Null) == want,
+    conds.iter().all(|(k, want)| match props.as_object() {
+        Some(map) => map.get(key_str(k)).unwrap_or(&Value::Null) == want,
         None => props == want,
-    }
+    })
 }
 
-// Positional predicates run against a temp scope holding the current entry's fields.
+fn key_str(k: &str) -> &str {
+    crate::score::syntax::lexicon::resolve_role_field(k).unwrap_or(k)
+}
+
 fn preds_match<H: Host>(host: &mut H, props: &Value, preds: &[&Expr], scope: &Scope) -> bool {
     if preds.is_empty() {
         return true;

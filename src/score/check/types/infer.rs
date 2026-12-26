@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use crate::score::syntax::expr::{BinOp, CallArg, Expr, UnaryOp};
 use crate::score::syntax::lexicon::{self as keyword, OpId};
+use crate::score::syntax::path::{Path, Root};
 
 use super::edit_distance::closest_match;
 use super::env::TypeEnv;
@@ -10,21 +11,13 @@ use super::path::{check_path_exists, lookup_path};
 use super::Ty;
 
 pub(super) fn infer_source_elem(
-    src: &str,
+    src: &Expr,
     env: &TypeEnv,
     locals: &BTreeMap<String, Ty>,
     loc: &str,
     errors: &mut Vec<String>,
 ) -> Ty {
-    let ty = match crate::score::syntax::expr::parse_expr(src) {
-        Ok(ast) => infer_expr(&ast, env, locals, loc, errors),
-        Err(e) => {
-            if !loc.is_empty() {
-                errors.push(format!("{loc}: 来源表达式 `{src}` 语法错误: {e}"));
-            }
-            Ty::Unknown
-        }
-    };
+    let ty = infer_expr(src, env, locals, loc, errors);
     match ty {
         Ty::List(elem) => *elem,
         Ty::Dict(val) => *val,
@@ -42,8 +35,8 @@ pub(super) fn infer_source_elem(
 }
 
 // Element type of a namespace path; `roles` yields role-name strings.
-fn elem_of_path(path: &str, env: &TypeEnv, locals: &BTreeMap<String, Ty>) -> Ty {
-    if path == "roles" {
+fn elem_of_path(path: &Path, env: &TypeEnv, locals: &BTreeMap<String, Ty>) -> Ty {
+    if path.root == Root::Roles && path.segs.is_empty() {
         return Ty::Str;
     }
     match lookup_path(path, env, locals) {
@@ -564,7 +557,7 @@ fn filter_locals(
     let CallArg::Expr(Expr::Path(p)) = args.first()? else {
         return None;
     };
-    let fields = if p == "roles" {
+    let fields = if p.root == Root::Roles && p.segs.is_empty() {
         env.role_fields.clone()
     } else {
         match elem_of_path(p, env, locals) {

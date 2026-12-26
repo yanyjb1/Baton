@@ -1,12 +1,11 @@
 // Scan `{{...}}` template bodies into text runs and tags, plus the keyword-neutral tag classifiers
 // (action / template / block prefixes) shared by render, check, format and menu expansion.
-use crate::score::syntax::lexicon::{self as keyword, Keyword, Style};
+use crate::score::syntax::lexicon::{self as keyword, Keyword};
 
-// One scanned piece: literal text before the tag, the tag's trimmed inner, and its raw inner (spacing kept).
+// One scanned piece: literal text before the tag, and the tag's trimmed inner.
 pub struct Piece<'a> {
     pub text: &'a str,
     pub tag: Option<&'a str>,
-    pub raw: &'a str,
 }
 
 // Yield `(text, Some(tag))` for each `{{tag}}`, finally `(tail, None)`. An unclosed `{{` folds its
@@ -21,7 +20,6 @@ pub fn pieces(body: &str) -> impl Iterator<Item = Piece<'_>> {
         let tail = Piece {
             text: rest,
             tag: None,
-            raw: rest,
         };
         let Some(start) = rest.find("{{") else {
             done = true;
@@ -33,14 +31,12 @@ pub fn pieces(body: &str) -> impl Iterator<Item = Piece<'_>> {
             return Some(Piece {
                 text: &rest[start..],
                 tag: None,
-                raw: &rest[start..],
             });
         };
         let inner = &after[..end];
         let piece = Piece {
             text: &rest[..start],
             tag: Some(inner.trim()),
-            raw: inner,
         };
         rest = &after[end + 2..];
         Some(piece)
@@ -110,32 +106,4 @@ pub fn block(tag: &str) -> Option<Block<'_>> {
         });
     }
     None
-}
-
-// The spelled form of a template prefix keyword in `style` (`动作`/`action`/`cue`, `模板`/`template`/`sheet`).
-pub fn prefix_kw(zh: &str, style: Style) -> &'static str {
-    keyword::TEMPLATE_PREFIXES
-        .iter()
-        .find(|k| k.zh == zh)
-        .map(|k| k.pick(style))
-        .unwrap_or("")
-}
-
-// The spelled form of a template block keyword in `style` (`如果`/`if`, `遍历`/`each`, `否则`/`else`).
-pub fn block_kw(zh: &str, style: Style) -> &'static str {
-    tag_kw(zh).pick(style)
-}
-
-// Extract all action names from `{{动作.NAME}}`, `{{action.NAME}}`, or `{{cue.NAME}}` placeholders inside a template.
-pub fn action_refs(template: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for tag in pieces(template).filter_map(|p| p.tag) {
-        let Some(name) = action_name(tag).map(str::trim) else {
-            continue;
-        };
-        if !name.is_empty() && !out.iter().any(|s| s == name) {
-            out.push(name.to_string());
-        }
-    }
-    out
 }

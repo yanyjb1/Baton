@@ -1,4 +1,4 @@
-// `baton fmt`: convert built-in keywords and reorder layers via `serde_yaml::Value`, writing back in place.
+// `baton fmt`: format and switch dialect over the typed ScoreDoc AST, writing back in place.
 use std::fs;
 use std::process::ExitCode;
 

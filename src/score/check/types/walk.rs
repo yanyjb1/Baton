@@ -1,19 +1,18 @@
-// Walking step trees twice: first to accumulate writes into the environment, then to verify with it.
+// Walking typed step trees twice: first to accumulate writes into the environment, then to verify.
 use std::collections::BTreeMap;
 
 use crate::score::ast::step;
-use crate::score::schema::{Cond, Step};
-use crate::score::syntax::expr::{parse_call, parse_expr};
-use crate::score::syntax::path::is_local;
+use crate::score::schema::{CallTarget, Step};
+use crate::score::syntax::expr::Expr;
+use crate::score::syntax::path::Path;
 
 use super::env::TypeEnv;
 use super::infer::{infer_expr, infer_source_elem};
 use super::narrowing::apply_narrowing;
 use super::path::lookup_path;
-use super::value::infer_data_json_env;
+use super::value::infer_data_val;
 use super::Ty;
 
-// Locals each nested branch block runs under; unused branches mirror the current locals.
 struct Branches {
     then: BTreeMap<String, Ty>,
     elif: Vec<BTreeMap<String, Ty>>,
@@ -21,30 +20,17 @@ struct Branches {
     body: BTreeMap<String, Ty>,
 }
 
-fn infer_set_rhs(
-    expr: &str,
-    env: &TypeEnv,
-    locals: &BTreeMap<String, Ty>,
-    loc: &str,
-    errors: &mut Vec<String>,
-) -> Ty {
-    parse_expr(expr)
-        .map(|ast| infer_expr(&ast, env, locals, loc, errors))
-        .unwrap_or(Ty::Unknown)
-}
-
-// Bind one assignment target from a set: local, recorded field write, or ranged-field value check.
 fn bind_set_target(
     env: &mut TypeEnv,
     locals: &mut BTreeMap<String, Ty>,
     collect: bool,
     loc: &str,
-    target: &str,
+    target: &Path,
     ty: Ty,
     errors: &mut Vec<String>,
 ) {
-    if is_local(target) {
-        locals.insert(target.to_string(), ty);
+    if let Some(name) = target.as_local() {
+        locals.insert(name.to_string(), ty);
     } else if collect {
         env.record_write(target, ty);
     } else if env.is_ranged_path(target) {
@@ -52,7 +38,6 @@ fn bind_set_target(
     }
 }
 
-// Bind `序号` plus an optional loop variable into a copy of the current locals.
 fn loop_locals(
     locals: &BTreeMap<String, Ty>,
     bind: Option<&String>,
@@ -66,7 +51,6 @@ fn loop_locals(
     sub
 }
 
-// `collect` selects the env-accumulating first pass; otherwise the verification pass runs.
 fn walk(
     env: &mut TypeEnv,
     collect: bool,
@@ -97,7 +81,6 @@ fn walk(
     }
 }
 
-// Type one step in place and return the locals for its nested blocks.
 fn visit_step(
     env: &mut TypeEnv,
     collect: bool,
@@ -116,26 +99,25 @@ fn visit_step(
     };
     match step {
         Step::设(s) => {
-            let expr = s.算.as_deref().unwrap_or("null");
-            let ty = infer_set_rhs(expr, env, locals, report_loc, errors);
-            let targets = crate::score::syntax::expr::parse_specs(&s.目标);
-            if targets.len() <= 1 {
-                let target = targets.first().map(String::as_str).unwrap_or(&s.目标);
-                bind_set_target(env, locals, collect, loc, target, ty, errors);
+            let ty = infer_expr(&s.表达式, env, locals, report_loc, errors);
+            if s.目标.len() <= 1 {
+                if let Some(target) = s.目标.first() {
+                    bind_set_target(env, locals, collect, loc, target, ty, errors);
+                }
             } else {
                 let elem = match &ty {
                     Ty::List(inner) => (**inner).clone(),
                     _ => Ty::Unknown,
                 };
-                for target in &targets {
+                for target in &s.目标 {
                     bind_set_target(env, locals, collect, loc, target, elem.clone(), errors);
                 }
             }
         }
         Step::加入(s) if collect => {
-            let elem = infer_data_json_env(&s.值, env, locals, errors);
-            if is_local(&s.目标) {
-                if let Some(Ty::List(inner)) = locals.get_mut(&s.目标) {
+            let elem = infer_data_val(&s.值, env, locals, errors);
+            if let Some(name) = s.目标.as_local() {
+                if let Some(Ty::List(inner)) = locals.get_mut(name) {
                     if matches!(**inner, Ty::Unknown) {
                         *inner = Box::new(elem);
                     } else if !matches!(elem, Ty::Unknown) {
@@ -151,7 +133,7 @@ fn visit_step(
                 let fields: BTreeMap<String, Ty> = s
                     .字段
                     .iter()
-                    .map(|(k, v)| (k.clone(), infer_data_json_env(v, env, locals, errors)))
+                    .map(|(k, v)| (k.clone(), infer_data_val(v, env, locals, errors)))
                     .collect();
                 env.record_new(&s.集合, &fields);
             }
@@ -169,56 +151,47 @@ fn visit_step(
         Step::探针(p) if !collect => {
             let _ = infer_source_elem(&p.对象, env, locals, loc, errors);
         }
-        Step::重复(_) => {
+        Step::重复(s) => {
+            if !collect {
+                let _ = infer_expr(&s.次数, env, locals, loc, errors);
+            }
             branches.body = loop_locals(&same, None, Ty::Unknown);
         }
         Step::如果(s) if !collect => {
             let mut neg = same.clone();
-            if let Cond::Expr(expr_str) = &s.条件 {
-                if let Ok(ast) = parse_expr(expr_str) {
-                    let _ = infer_expr(&ast, env, locals, loc, errors);
-                    let (mut t, mut e) = (neg.clone(), neg.clone());
-                    apply_narrowing(&ast, env, &mut t, &mut e);
-                    branches.then = t;
-                    neg = e;
-                }
-            }
+            let _ = infer_expr(&s.条件, env, locals, loc, errors);
+            let (mut t, mut e) = (neg.clone(), neg.clone());
+            apply_narrowing(&s.条件, env, &mut t, &mut e);
+            branches.then = t;
+            neg = e;
             branches.elif.reserve(s.否则如果.len());
             for (i, arm) in s.否则如果.iter().enumerate() {
-                let mut arm_then = neg.clone();
-                if let Cond::Expr(expr_str) = &arm.条件 {
-                    if let Ok(ast) = parse_expr(expr_str) {
-                        let arm_loc = format!("{loc}.否则如果[{i}]");
-                        let _ = infer_expr(&ast, env, &neg, &arm_loc, errors);
-                        let (mut t, mut e) = (neg.clone(), neg.clone());
-                        apply_narrowing(&ast, env, &mut t, &mut e);
-                        arm_then = t;
-                        neg = e;
-                    }
-                }
-                branches.elif.push(arm_then);
+                let arm_loc = format!("{loc}.否则如果[{i}]");
+                let _ = infer_expr(&arm.条件, env, &neg, &arm_loc, errors);
+                let (mut t, mut e) = (neg.clone(), neg.clone());
+                apply_narrowing(&arm.条件, env, &mut t, &mut e);
+                branches.elif.push(t);
+                neg = e;
             }
             branches.else_ = neg;
         }
         Step::移除(s) if !collect => {
-            if let Some(Cond::Expr(expr_str)) = &s.条件 {
-                if let Ok(ast) = parse_expr(expr_str) {
-                    let elem = match lookup_path(&s.目标, env, locals) {
-                        Ty::List(e) => *e,
-                        _ => Ty::Unknown,
-                    };
-                    let mut sub = locals.clone();
-                    sub.insert("项".to_string(), elem);
-                    let _ = infer_expr(&ast, env, &sub, loc, errors);
-                }
+            if let Some(cond) = &s.条件 {
+                let elem = match lookup_path(&s.目标, env, locals) {
+                    Ty::List(e) => *e,
+                    _ => Ty::Unknown,
+                };
+                let mut sub = locals.clone();
+                sub.insert("项".to_string(), elem);
+                let _ = infer_expr(cond, env, &sub, loc, errors);
             }
         }
-        Step::调用(target) if !collect => {
-            if parse_call(target).ok().flatten().is_some() {
-                if let Ok(ast) = parse_expr(target) {
-                    let _ = infer_expr(&ast, env, locals, loc, errors);
-                }
-            }
+        Step::调用(CallTarget::Func { name, args }) if !collect => {
+            let call = Expr::Call {
+                name: name.clone(),
+                args: args.clone(),
+            };
+            let _ = infer_expr(&call, env, locals, loc, errors);
         }
         _ => {}
     }
@@ -230,13 +203,13 @@ fn visit_step(
 
 fn check_ranged_push_remove(step: &Step, env: &TypeEnv, loc: &str, errors: &mut Vec<String>) {
     match step {
-        Step::加入(s) if !is_local(&s.目标) && env.is_ranged_path(&s.目标) => {
+        Step::加入(s) if !s.目标.is_local() && env.is_ranged_path(&s.目标) => {
             errors.push(format!(
                 "{loc}: 字段 `{}` 声明了 `范围`，不能加入列表元素",
                 s.目标
             ));
         }
-        Step::移除(s) if !is_local(&s.目标) && env.is_ranged_path(&s.目标) => {
+        Step::移除(s) if !s.目标.is_local() && env.is_ranged_path(&s.目标) => {
             errors.push(format!(
                 "{loc}: 字段 `{}` 声明了 `范围`，不能移除列表元素",
                 s.目标
@@ -246,7 +219,7 @@ fn check_ranged_push_remove(step: &Step, env: &TypeEnv, loc: &str, errors: &mut 
     }
 }
 
-fn check_ranged_value(loc: &str, target: &str, ty: &Ty, errors: &mut Vec<String>) {
+fn check_ranged_value(loc: &str, target: &Path, ty: &Ty, errors: &mut Vec<String>) {
     if !matches!(ty, Ty::Unknown | Ty::Int | Ty::Float) {
         errors.push(format!(
             "{loc}: 字段 `{target}` 声明了 `范围`，只能写入数字，实际为 `{}`",

@@ -2,11 +2,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::score::schema::{field_default, field_range, Score};
-use crate::score::syntax::lexicon::{namespace_root, ROLE_FIELDS};
-use crate::score::syntax::path::static_field;
+use crate::score::syntax::lexicon::ROLE_FIELDS;
+use crate::score::syntax::path::{Path, Root, Seg};
 use crate::score::syntax::slot::{parse_format_slots, SlotKind};
 
-use super::path::static_segs;
 use super::value::infer_json;
 use super::Ty;
 
@@ -87,18 +86,16 @@ impl TypeEnv {
         (env, errors)
     }
 
-    pub(super) fn is_ranged_path(&self, path: &str) -> bool {
-        let segs = static_segs(path);
-        let Some(target) = static_field(&segs) else {
+    pub(super) fn is_ranged_path(&self, path: &Path) -> bool {
+        let Some(target) = path.static_field() else {
             return false;
         };
         self.ranged
             .contains(&format!("{}.{}", target.section, target.field))
     }
 
-    // Field table and key that a static-section write path refines.
-    fn target_field(&mut self, segs: &[String]) -> Option<(&mut BTreeMap<String, Ty>, String)> {
-        let target = static_field(segs)?;
+    fn target_field(&mut self, path: &Path) -> Option<(&mut BTreeMap<String, Ty>, String)> {
+        let target = path.static_field()?;
         let fields = match target.section {
             "回合" => &mut self.round_fields,
             "角色" => &mut self.role_fields,
@@ -108,12 +105,11 @@ impl TypeEnv {
         Some((fields, target.field.to_string()))
     }
 
-    pub(super) fn record_write(&mut self, path: &str, ty: Ty) {
+    pub(super) fn record_write(&mut self, path: &Path, ty: Ty) {
         if matches!(ty, Ty::Unknown) {
             return;
         }
-        let segs = static_segs(path);
-        if let Some((fields, key)) = self.target_field(&segs) {
+        if let Some((fields, key)) = self.target_field(path) {
             fields
                 .entry(key)
                 .and_modify(|cur| *cur = Ty::join(cur.clone(), ty.clone()))
@@ -121,22 +117,23 @@ impl TypeEnv {
         }
     }
 
-    pub(super) fn record_push(&mut self, path: &str, elem_ty: Ty) {
+    pub(super) fn record_push(&mut self, path: &Path, elem_ty: Ty) {
         if matches!(elem_ty, Ty::Unknown) {
             return;
         }
-        let segs = static_segs(path);
-        if is_record_field_push(&segs) {
-            if let Some(Ty::Dict(inner)) = self.objects.get_mut(&segs[1]) {
-                if let Ty::Record(fields) = inner.as_mut() {
-                    if let Some(cur) = fields.get_mut(&segs[3]) {
-                        refine_list(cur, elem_ty);
+        if path.root == Root::Object && path.segs.len() == 3 {
+            if let (Seg::Lit(col), Seg::Lit(field)) = (&path.segs[0], &path.segs[2]) {
+                if let Some(Ty::Dict(inner)) = self.objects.get_mut(col) {
+                    if let Ty::Record(fields) = inner.as_mut() {
+                        if let Some(cur) = fields.get_mut(field) {
+                            refine_list(cur, elem_ty);
+                        }
                     }
                 }
             }
             return;
         }
-        if let Some((fields, key)) = self.target_field(&segs) {
+        if let Some((fields, key)) = self.target_field(path) {
             if let Some(cur) = fields.get_mut(&key) {
                 refine_list(cur, elem_ty);
             }
@@ -183,11 +180,6 @@ fn slot_kind_ty(kind: SlotKind) -> Ty {
     }
 }
 
-// True for `物.<collection>.<record>.<field>` pushes, which target a nested record field.
-fn is_record_field_push(segs: &[String]) -> bool {
-    segs.len() == 4 && namespace_root(&segs[0]) == Some("物")
-}
-
 fn refine_list(cur: &mut Ty, elem: Ty) {
     if let Ty::List(inner) = cur {
         *inner = Box::new(if matches!(**inner, Ty::Unknown) {
@@ -198,7 +190,6 @@ fn refine_list(cur: &mut Ty, elem: Ty) {
     }
 }
 
-// Merge a new record shape into an existing collection entry type.
 fn join_record(cur: Ty, entry_ty: &Ty) -> Ty {
     let (Ty::Dict(inner), Ty::Dict(new_inner)) = (&cur, entry_ty) else {
         return Ty::join(cur, entry_ty.clone());

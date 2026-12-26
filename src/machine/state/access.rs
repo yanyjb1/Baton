@@ -1,101 +1,115 @@
-// Read/write values across every data namespace from already-resolved segment strings; never
-// evaluates expressions itself, so it stays a pure state container over a `Checkpoint`.
+// Unified read/write state access over a `Checkpoint` from resolved `(Root, Vec<String>)` paths.
 use std::collections::BTreeMap;
 
 use serde_json::{json, Value};
 
 use crate::machine::ops::value::str_list;
 use crate::machine::state::checkpoint::Checkpoint;
-use crate::score::syntax::lexicon::{namespace_root, resolve_role_field};
+use crate::score::syntax::lexicon::resolve_role_field;
+use crate::score::syntax::path::{static_field_resolved, FieldRef, Root};
 
 // Scope holds merged local-frame bindings (`role`, loop vars, action slots).
 pub type Scope = BTreeMap<String, Value>;
 
-// Read a value by already-resolved segments across round / role / roles / 物 / 关系 / matrix, then locals.
-pub fn read_segs(cp: &Checkpoint, segs: &[String], scope: &Scope) -> Value {
-    let Some(first) = segs.first().map(String::as_str) else {
-        return Value::Null;
-    };
-    let rest = &segs[1..];
+// Concrete resolved path with local role-ID indirection normalized into `Root::Roles`.
+#[derive(Debug, Clone)]
+pub struct ResolvedPath {
+    pub root: Root,
+    pub segs: Vec<String>,
+}
 
-    // Each namespace arm returns a borrowed subtree and lets `descend_ref` walk the rest without cloning whole collections.
-    match namespace_root(first) {
-        Some("回合") => {
+impl ResolvedPath {
+    // Normalize a local variable holding a role ID (e.g. `人.精力`) into `Root::Roles([rname, "精力"])`,
+    // so reads, writes, range clamping, and reset triggers all share one target.
+    pub fn canonicalize(cp: &Checkpoint, root: Root, segs: Vec<String>, scope: &Scope) -> Self {
+        if let Root::Local(name) = &root {
+            if !segs.is_empty() {
+                if let Some(rname) = scope.get(name).and_then(Value::as_str) {
+                    if cp.roles.contains_key(rname) {
+                        let mut full = Vec::with_capacity(segs.len() + 1);
+                        full.push(rname.to_string());
+                        full.extend(segs);
+                        return Self {
+                            root: Root::Roles,
+                            segs: full,
+                        };
+                    }
+                }
+            }
+        }
+        Self { root, segs }
+    }
+
+    pub fn static_field(&self) -> Option<FieldRef<'_>> {
+        static_field_resolved(&self.root, &self.segs)
+    }
+}
+
+pub fn read_resolved(cp: &Checkpoint, path: &ResolvedPath, scope: &Scope) -> Value {
+    let rest = path.segs.as_slice();
+    match &path.root {
+        Root::Round => {
             if rest.first().map(String::as_str) == Some("value") {
                 return json!(cp.round);
             }
             match rest.split_first() {
-                Some((k, tail)) => match cp.round_vars.get(k) {
-                    Some(v) => descend_ref(v, tail),
-                    None => Value::Null,
-                },
+                Some((k, tail)) => cp
+                    .round_vars
+                    .get(k)
+                    .map(|v| descend_ref(v, tail))
+                    .unwrap_or(Value::Null),
                 None => Value::Object(cp.round_vars.clone().into_iter().collect()),
             }
         }
-        Some("角色") => {
-            if first == "self" && rest.is_empty() {
-                return scope.get("role").cloned().unwrap_or(Value::Null);
-            }
-            match scope
-                .get("role")
-                .and_then(Value::as_str)
-                .and_then(|n| cp.roles.get(n))
-            {
-                Some(v) => descend_role_ref(v, rest),
-                None => Value::Null,
-            }
-        }
-        Some("roles") => {
+        Root::SelfRef => scope.get("role").cloned().unwrap_or(Value::Null),
+        Root::Role => scope
+            .get("role")
+            .and_then(Value::as_str)
+            .and_then(|n| cp.roles.get(n))
+            .map(|v| descend_role_ref(v, rest))
+            .unwrap_or(Value::Null),
+        Root::Roles => {
             if rest.is_empty() {
                 return Value::Array(cp.ordered_roles().into_iter().map(|k| json!(k)).collect());
             }
-            match cp.roles.get(&rest[0]) {
-                Some(v) => descend_role_ref(v, &rest[1..]),
-                None => Value::Null,
-            }
+            cp.roles
+                .get(&rest[0])
+                .map(|v| descend_role_ref(v, &rest[1..]))
+                .unwrap_or(Value::Null)
         }
-        Some("物") => match rest.split_first() {
-            Some((k, tail)) => match cp.objects.get(k) {
-                Some(v) => descend_ref(v, tail),
-                None => Value::Null,
-            },
+        Root::Object => match rest.split_first() {
+            Some((k, tail)) => cp
+                .objects
+                .get(k)
+                .map(|v| descend_ref(v, tail))
+                .unwrap_or(Value::Null),
             None => Value::Object(cp.objects.clone().into_iter().collect()),
         },
-        Some("关系") => match rest.split_first() {
+        Root::Relation => match rest.split_first() {
             Some((rel, tail)) => match cp.relations.get(rel) {
                 Some(graph) if tail.is_empty() => {
                     serde_json::to_value(graph).unwrap_or(Value::Null)
                 }
-                Some(graph) => match graph.get(&tail[0]) {
-                    Some(adj) => descend_ref(&json!(adj), &tail[1..]),
-                    None => Value::Null,
-                },
+                Some(graph) => graph
+                    .get(&tail[0])
+                    .map(|adj| descend_ref(&json!(adj), &tail[1..]))
+                    .unwrap_or(Value::Null),
                 None => Value::Null,
             },
             None => serde_json::to_value(&cp.relations).unwrap_or(Value::Null),
         },
-        Some("matrix" | "orch") => {
-            let sub = if first == "orch" && rest.first().map(String::as_str) == Some("matrix") {
-                &rest[1..]
-            } else {
-                rest
-            };
-            match sub.split_first() {
-                Some((k, tail)) => match cp.params.get(k) {
-                    Some(v) => descend_ref(v, tail),
-                    None => Value::Null,
-                },
-                None => Value::Object(cp.params.clone().into_iter().collect()),
-            }
-        }
-        _ => match scope.get(first) {
+        Root::Param => match rest.split_first() {
+            Some((k, tail)) => cp
+                .params
+                .get(k)
+                .map(|v| descend_ref(v, tail))
+                .unwrap_or(Value::Null),
+            None => Value::Object(cp.params.clone().into_iter().collect()),
+        },
+        Root::Local(first) => match scope.get(first) {
             Some(lv) if !rest.is_empty() && lv.is_string() => {
-                let rname = lv.as_str().unwrap();
-                if cp.roles.contains_key(rname) {
-                    descend_role_ref(&cp.roles[rname], rest)
-                } else {
-                    descend_ref(&deref_local(cp, rname), rest)
-                }
+                let id = lv.as_str().unwrap();
+                descend_ref(&deref_object(cp, id), rest)
             }
             Some(lv) => descend_ref(lv, rest),
             None => Value::Null,
@@ -103,7 +117,51 @@ pub fn read_segs(cp: &Checkpoint, segs: &[String], scope: &Scope) -> Value {
     }
 }
 
-// Like `descend_ref`, but accepts zh/en/score aliases on the top-level built-in role field.
+pub fn write_resolved(cp: &mut Checkpoint, path: &ResolvedPath, value: Value, scope: &mut Scope) {
+    let rest = path.segs.as_slice();
+    match &path.root {
+        Root::Role => {
+            if let Some(rname) = scope.get("role").and_then(Value::as_str).map(String::from) {
+                if let Some(root) = cp.roles.get_mut(&rname) {
+                    set_nested(root, &role_field_segs(rest), value);
+                }
+            }
+        }
+        Root::Roles => {
+            if let Some((name, tail)) = rest.split_first() {
+                if let Some(root) = cp.roles.get_mut(name) {
+                    set_nested(root, &role_field_segs(tail), value);
+                }
+            }
+        }
+        Root::Round => write_into_map(&mut cp.round_vars, rest, value),
+        Root::Object => write_into_map(&mut cp.objects, rest, value),
+        Root::Relation => {
+            if let Some((rel, tail)) = rest.split_first() {
+                let graph = cp.relations.entry(rel.clone()).or_default();
+                if tail.is_empty() {
+                    if let Value::Object(map) = value {
+                        graph.clear();
+                        for (k, v) in map {
+                            graph.insert(k, str_list(&v));
+                        }
+                    }
+                } else {
+                    graph.insert(tail[0].clone(), str_list(&value));
+                }
+            }
+        }
+        Root::Local(first) => {
+            if rest.is_empty() {
+                scope.insert(first.clone(), value);
+            } else if let Some(existing) = scope.get_mut(first) {
+                set_nested(existing, rest, value);
+            }
+        }
+        Root::SelfRef | Root::Param => {}
+    }
+}
+
 fn descend_role_ref(cur: &Value, segs: &[String]) -> Value {
     let Some((first, tail)) = segs.split_first() else {
         return cur.clone();
@@ -115,7 +173,6 @@ fn descend_role_ref(cur: &Value, segs: &[String]) -> Value {
     }
 }
 
-// Walk a borrowed value down `segs`, cloning only the requested leaf, never the enclosing collection.
 fn descend_ref(mut cur: &Value, segs: &[String]) -> Value {
     for s in segs {
         cur = match cur {
@@ -133,55 +190,6 @@ fn descend_ref(mut cur: &Value, segs: &[String]) -> Value {
     cur.clone()
 }
 
-// Write a value back through the same namespaces a read could address.
-pub fn write_segs(cp: &mut Checkpoint, segs: &[String], value: Value, scope: &mut Scope) {
-    if segs.is_empty() {
-        return;
-    }
-    let root = segs[0].as_str();
-    match namespace_root(root) {
-        Some("角色") => {
-            if let Some(rname) = scope.get("role").and_then(Value::as_str).map(String::from) {
-                if let Some(root) = cp.roles.get_mut(&rname) {
-                    set_nested(root, &role_field_segs(&segs[1..]), value);
-                }
-            }
-        }
-        Some("roles") => {
-            if let Some(name) = segs.get(1) {
-                if let Some(root) = cp.roles.get_mut(name) {
-                    set_nested(root, &role_field_segs(&segs[2..]), value);
-                }
-            }
-        }
-        Some("回合") => write_into_map(&mut cp.round_vars, &segs[1..], value),
-        Some("物") => write_into_map(&mut cp.objects, &segs[1..], value),
-        Some("关系") => {
-            if segs.len() >= 2 {
-                let graph = cp.relations.entry(segs[1].clone()).or_default();
-                if segs.len() == 2 {
-                    if let Value::Object(map) = value {
-                        graph.clear();
-                        for (k, v) in map {
-                            graph.insert(k, str_list(&v));
-                        }
-                    }
-                } else {
-                    graph.insert(segs[2].clone(), str_list(&value));
-                }
-            }
-        }
-        _ => {
-            if segs.len() == 1 {
-                scope.insert(root.to_string(), value);
-            } else if let Some(existing) = scope.get_mut(root) {
-                set_nested(existing, &segs[1..], value);
-            }
-        }
-    }
-}
-
-// Write `value` under `segs` inside a namespace map in place, without cloning the whole table.
 fn write_into_map(map: &mut BTreeMap<String, Value>, segs: &[String], value: Value) {
     match segs.split_first() {
         Some((k, tail)) => {
@@ -196,7 +204,6 @@ fn write_into_map(map: &mut BTreeMap<String, Value>, segs: &[String], value: Val
     }
 }
 
-// Canonicalize the first role-field segment (名/组/显示 → name/group/label), leaving the rest intact.
 fn role_field_segs(segs: &[String]) -> Vec<String> {
     let Some((first, tail)) = segs.split_first() else {
         return Vec::new();
@@ -233,10 +240,7 @@ fn set_nested(root: &mut Value, segs: &[String], value: Value) {
     cur.as_object_mut().unwrap().insert(last.clone(), value);
 }
 
-fn deref_local(cp: &Checkpoint, id: &str) -> Value {
-    if let Some(role) = cp.roles.get(id) {
-        return role.clone();
-    }
+fn deref_object(cp: &Checkpoint, id: &str) -> Value {
     for value in cp.objects.values() {
         if let Some(map) = value.as_object() {
             if let Some(rec) = map.get(id) {

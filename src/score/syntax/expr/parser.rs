@@ -1,25 +1,11 @@
-// Recursive-descent parser turning a token stream into an `Expr`, plus the top-level `parse_expr` entry.
-// The entry is memoized so every caller shares one parsed tree per distinct expression string.
-use std::cell::RefCell;
-use std::collections::HashMap;
+// Recursive-descent parser turning a token stream into an `Expr`.
+// Runs once at score parse time; no runtime memoization table needed.
+use crate::score::syntax::path::Path;
 
 use super::ast::{BinOp, CallArg, Expr, UnaryOp};
 use super::lexer::{tokenize, Tok};
 
-thread_local! {
-    static EXPR_CACHE: RefCell<HashMap<String, Expr>> = RefCell::new(HashMap::new());
-}
-
 pub fn parse_expr(input: &str) -> Result<Expr, String> {
-    if let Some(hit) = EXPR_CACHE.with(|c| c.borrow().get(input).cloned()) {
-        return Ok(hit);
-    }
-    let expr = parse_expr_uncached(input)?;
-    EXPR_CACHE.with(|c| c.borrow_mut().insert(input.to_string(), expr.clone()));
-    Ok(expr)
-}
-
-fn parse_expr_uncached(input: &str) -> Result<Expr, String> {
     let toks = tokenize(input)?;
     if toks.is_empty() {
         return Err("算式不能为空".to_string());
@@ -50,7 +36,6 @@ impl Parser {
         t
     }
 
-    // Left-associative binary level: parse operands with `sub` while `op` recognizes the token.
     fn parse_level(
         &mut self,
         sub: fn(&mut Self) -> Result<Expr, String>,
@@ -178,7 +163,7 @@ impl Parser {
                     "true" => Ok(Expr::Bool(true)),
                     "false" => Ok(Expr::Bool(false)),
                     "null" => Ok(Expr::Null),
-                    _ => Ok(Expr::Path(name)),
+                    _ => Ok(Expr::Path(Path::parse(&name)?)),
                 }
             }
             other => Err(format!("算式语法错误，意外符号: `{other:?}`")),

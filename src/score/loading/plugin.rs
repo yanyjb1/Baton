@@ -1,65 +1,13 @@
+// Static plugin loading and merging into a parsed `Score`.
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use serde::Deserialize;
 use serde_json::Value;
 
-use crate::score::schema::{ActionSpec, FuncSpec, Score, Step, TemplateSpec};
+use crate::score::schema::{Score, ScoreDoc, TemplateSpec};
 
-// Top-level plugin file shape: `插件` / `plugin` / `interlude`: { <name>: { ... } }.
-#[derive(Debug, Deserialize)]
-struct PluginFile {
-    #[serde(alias = "插件", alias = "interlude")]
-    plugin: BTreeMap<String, PluginPatch>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct PluginPatch {
-    #[serde(default, alias = "角色", alias = "voice")]
-    role: BTreeMap<String, Value>,
-    #[serde(default, alias = "回合", alias = "bar")]
-    round: BTreeMap<String, Value>,
-    #[serde(default, rename = "关系", alias = "relation", alias = "chord")]
-    relations: BTreeMap<String, Value>,
-    #[serde(default, rename = "物", alias = "object", alias = "props")]
-    objects: BTreeMap<String, Value>,
-    #[serde(default, rename = "模板", alias = "template", alias = "sheet")]
-    templates: BTreeMap<String, TemplatePatch>,
-    #[serde(default, rename = "函数", alias = "function", alias = "passage")]
-    funcs: BTreeMap<String, FuncSpec>,
-    #[serde(default, rename = "动作", alias = "action", alias = "cue")]
-    actions: BTreeMap<String, ActionPatch>,
-    #[serde(default, rename = "流程", alias = "flow", alias = "phrase")]
-    segments: BTreeMap<String, Vec<Step>>,
-    #[serde(default, rename = "大纲", alias = "outline", alias = "movement")]
-    outline: Vec<Step>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TemplatePatch {
-    #[serde(default, alias = "params")]
-    参数: Vec<String>,
-    #[serde(alias = "lyric")]
-    唱词: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct ActionPatch {
-    #[serde(default, alias = "format")]
-    格式: Option<String>,
-    #[serde(default, alias = "description")]
-    说明: String,
-    #[serde(default, rename = "别名", alias = "aliases")]
-    aliases: Vec<String>,
-    #[serde(default, alias = "required")]
-    必填: bool,
-    #[serde(default, alias = "execute")]
-    执行: Vec<Step>,
-}
-
-// Resolve `<score_dir>/plugins/<name>.score.yml` first, falling back to treating `<name>` as a literal path.
 pub fn resolve_plugin_path(score_path: &Path, name: &str) -> PathBuf {
     let dir = score_path.parent().unwrap_or_else(|| Path::new("."));
     let candidate = dir.join("plugins").join(format!("{name}.score.yml"));
@@ -70,7 +18,6 @@ pub fn resolve_plugin_path(score_path: &Path, name: &str) -> PathBuf {
     }
 }
 
-// Load and statically merge every requested plugin into `score` before validation or execution.
 pub fn apply_plugins(score: &mut Score, score_path: &Path, enabled: &[String]) -> Result<()> {
     for name in enabled {
         let path = resolve_plugin_path(score_path, name);
@@ -82,20 +29,16 @@ pub fn apply_plugins(score: &mut Score, score_path: &Path, enabled: &[String]) -
     Ok(())
 }
 
-// Parse one plugin YAML text and merge its declared sections into `score`.
 pub fn merge_plugin_yaml(score: &mut Score, text: &str, expected_name: &str) -> Result<()> {
-    let file: PluginFile = serde_yaml::from_str(text)?;
-    let Some(patch) = file.plugin.get(expected_name) else {
+    let ScoreDoc::Plugin(plugins) = ScoreDoc::parse_yaml(text)? else {
+        bail!("插件文件里缺少 `插件.{expected_name}` / `plugin.{expected_name}` / `interlude.{expected_name}` 节点");
+    };
+    let Some(patch) = plugins.get(expected_name) else {
         bail!("插件文件里缺少 `插件.{expected_name}` / `plugin.{expected_name}` / `interlude.{expected_name}` 节点");
     };
     merge_map_strict(&mut score.role, &patch.role, expected_name, "role")?;
     merge_map_strict(&mut score.round, &patch.round, expected_name, "round")?;
-    merge_map_strict(
-        &mut score.relations,
-        &patch.relations,
-        expected_name,
-        "关系",
-    )?;
+    merge_map_strict(&mut score.relations, &patch.relations, expected_name, "关系")?;
     merge_objects(&mut score.objects, &patch.objects, expected_name)?;
 
     for (tpl_name, tpl_patch) in &patch.templates {
@@ -103,14 +46,16 @@ pub fn merge_plugin_yaml(score: &mut Score, text: &str, expected_name: &str) -> 
             if !tpl_patch.参数.is_empty() {
                 if existing.参数.is_empty() {
                     existing.参数 = tpl_patch.参数.clone();
-                    existing.唱词 = format!("{}{}", tpl_patch.唱词, existing.唱词);
+                    let mut combined = tpl_patch.唱词.0.clone();
+                    combined.extend(existing.唱词.0.drain(..));
+                    existing.唱词.0 = combined;
                 } else if existing.参数 != tpl_patch.参数 {
                     bail!("插件 `{expected_name}` 不能覆盖已有模板 `{tpl_name}` 的 `参数`");
                 } else {
-                    existing.唱词.push_str(&tpl_patch.唱词);
+                    existing.唱词.0.extend(tpl_patch.唱词.0.clone());
                 }
             } else {
-                existing.唱词.push_str(&tpl_patch.唱词);
+                existing.唱词.0.extend(tpl_patch.唱词.0.clone());
             }
         } else {
             score.templates.insert(
@@ -132,28 +77,15 @@ pub fn merge_plugin_yaml(score: &mut Score, text: &str, expected_name: &str) -> 
 
     for (act_name, act_patch) in &patch.actions {
         if let Some(existing) = score.actions.get_mut(act_name) {
-            if act_patch.格式.is_some() {
+            if !act_patch.格式.trim().is_empty() {
                 bail!("插件 `{expected_name}` 不能覆盖已有动作 `{act_name}` 的 `格式`");
             }
             existing.执行.extend(act_patch.执行.clone());
         } else {
-            let fmt = act_patch
-                .格式
-                .clone()
-                .filter(|s| !s.trim().is_empty())
-                .with_context(|| {
-                    format!("插件 `{expected_name}` 新增动作 `{act_name}` 时必须提供 `格式`")
-                })?;
-            score.actions.insert(
-                act_name.clone(),
-                ActionSpec {
-                    格式: fmt,
-                    说明: act_patch.说明.clone(),
-                    aliases: act_patch.aliases.clone(),
-                    必填: act_patch.必填,
-                    执行: act_patch.执行.clone(),
-                },
-            );
+            if act_patch.格式.trim().is_empty() {
+                bail!("插件 `{expected_name}` 新增动作 `{act_name}` 时必须提供 `格式`");
+            }
+            score.actions.insert(act_name.clone(), act_patch.clone());
         }
     }
 

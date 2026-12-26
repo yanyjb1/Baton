@@ -1,12 +1,12 @@
-// Inferring `Ty` from literal JSON data: static values, data-position strings with `{{...}}`, and 物 roots.
+// Inferring `Ty` from static JSON declarations, typed `DataVal` payloads, and `物` roots.
 use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::score::syntax::expr::{parse_expr, Expr};
+use crate::score::syntax::template::DataVal;
 
 use super::env::TypeEnv;
-use super::path::lookup_path;
+use super::infer::infer_expr;
 use super::Ty;
 
 pub(super) fn infer_json(v: &Value) -> Ty {
@@ -42,35 +42,28 @@ pub(super) fn infer_json(v: &Value) -> Ty {
     }
 }
 
-pub(super) fn infer_data_json_env(
-    v: &Value,
+pub(super) fn infer_data_val(
+    v: &DataVal,
     env: &TypeEnv,
     locals: &BTreeMap<String, Ty>,
     errors: &mut Vec<String>,
 ) -> Ty {
-    if let Value::String(s) = v {
-        if s.contains("{{") && s.contains("}}") {
-            let t = s.trim();
-            if let Some(inner) = t.strip_prefix("{{").and_then(|r| r.strip_suffix("}}")) {
-                if !inner.contains("{{") && !inner.contains("}}") {
-                    let e = inner.trim();
-                    // Runtime only evaluates `{{函数(...)}}`; any other bare form is a path read, never arithmetic.
-                    if let Ok(ast) = parse_expr(e) {
-                        if matches!(ast, Expr::Call { .. }) {
-                            return super::infer::infer_expr(&ast, env, locals, "", errors);
-                        }
-                    }
-                    return lookup_path(e, env, locals);
-                }
-            }
-            return Ty::Str;
-        }
-    }
     match v {
-        Value::Array(arr) => {
+        DataVal::Null => Ty::Null,
+        DataVal::Bool(_) => Ty::Bool,
+        DataVal::Num(n) => {
+            if n.is_i64() || n.is_u64() {
+                Ty::Int
+            } else {
+                Ty::Float
+            }
+        }
+        DataVal::Expr(e) => infer_expr(e, env, locals, "", errors),
+        DataVal::Text(_) => Ty::Str,
+        DataVal::Array(arr) => {
             let mut elem: Option<Ty> = None;
             for item in arr {
-                let t = infer_data_json_env(item, env, locals, errors);
+                let t = infer_data_val(item, env, locals, errors);
                 elem = Some(match elem {
                     Some(prev) => Ty::join(prev, t),
                     None => t,
@@ -78,14 +71,13 @@ pub(super) fn infer_data_json_env(
             }
             Ty::List(Box::new(elem.unwrap_or(Ty::Unknown)))
         }
-        Value::Object(map) => {
+        DataVal::Object(map) => {
             let mut fields = BTreeMap::new();
             for (k, val) in map {
-                fields.insert(k.clone(), infer_data_json_env(val, env, locals, errors));
+                fields.insert(k.clone(), infer_data_val(val, env, locals, errors));
             }
             Ty::Record(fields)
         }
-        other => infer_json(other),
     }
 }
 

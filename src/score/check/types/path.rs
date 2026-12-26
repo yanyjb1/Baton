@@ -1,23 +1,25 @@
-// Reading and type-navigating `a.b[key]` paths: segment splitting, type lookup, and existence/misspelling checks.
+// Type-navigating parsed `Path` ASTs: type lookup and existence/misspelling checks.
 use std::collections::BTreeMap;
 
-use crate::score::syntax::lexicon::namespace_root;
+use crate::score::syntax::path::{Path, Root, Seg};
 
 use super::edit_distance::closest_match;
 use super::env::TypeEnv;
 use super::Ty;
 
-// Report an undeclared field of a namespace, suggesting the closest declared key.
 fn check_field(
     loc: &str,
-    path: &str,
-    field: &str,
+    path: &Path,
+    seg: &Seg,
     keys: Vec<&str>,
     kind: &str,
     prefix: &str,
     errors: &mut Vec<String>,
 ) {
-    if keys.contains(&field) || is_dynamic_key(field) {
+    let Seg::Lit(field) = seg else {
+        return;
+    };
+    if keys.contains(&field.as_str()) {
         return;
     }
     let hint = closest_match(field, &keys)
@@ -27,25 +29,19 @@ fn check_field(
 }
 
 pub(super) fn check_path_exists(
-    path: &str,
+    path: &Path,
     env: &TypeEnv,
     locals: &BTreeMap<String, Ty>,
     loc: &str,
     errors: &mut Vec<String>,
 ) {
-    let segs = static_segs(path);
-    let Some(first) = segs.first().map(String::as_str) else {
-        return;
-    };
-    let rest = &segs[1..];
-
-    match namespace_root(first) {
-        Some("回合") => {
-            if let Some(field) = rest.first() {
+    match &path.root {
+        Root::Round => {
+            if let Some(seg) = path.segs.first() {
                 check_field(
                     loc,
                     path,
-                    field,
+                    seg,
                     env.round_fields.keys().map(String::as_str).collect(),
                     "回合字段",
                     "round.",
@@ -53,15 +49,13 @@ pub(super) fn check_path_exists(
                 );
             }
         }
-        Some("角色") => {
-            if first == "self" && rest.is_empty() {
-                return;
-            }
-            if let Some(field) = rest.first() {
+        Root::SelfRef => {}
+        Root::Role => {
+            if let Some(seg) = path.segs.first() {
                 check_field(
                     loc,
                     path,
-                    field,
+                    seg,
                     env.role_fields.keys().map(String::as_str).collect(),
                     "角色字段",
                     "role.",
@@ -69,12 +63,12 @@ pub(super) fn check_path_exists(
                 );
             }
         }
-        Some("关系") => {
-            if let Some(rel) = rest.first() {
+        Root::Relation => {
+            if let Some(seg) = path.segs.first() {
                 check_field(
                     loc,
                     path,
-                    rel,
+                    seg,
                     env.relations.iter().map(String::as_str).collect(),
                     "关系",
                     "关系.",
@@ -82,13 +76,13 @@ pub(super) fn check_path_exists(
                 );
             }
         }
-        Some("matrix" | "orch") => {
+        Root::Param => {
             if !env.param_fields.is_empty() {
-                if let Some(key) = matrix_tail(first, rest).first() {
+                if let Some(seg) = path.segs.first() {
                     check_field(
                         loc,
                         path,
-                        key,
+                        seg,
                         env.param_fields.keys().map(String::as_str).collect(),
                         "参数",
                         "matrix.",
@@ -97,13 +91,12 @@ pub(super) fn check_path_exists(
                 }
             }
         }
-        // `物` collection names are statically known (declared or created via 新建), so a misspelled one is caught here.
-        Some("物") => {
-            if let Some(coll) = rest.first() {
+        Root::Object => {
+            if let Some(seg) = path.segs.first() {
                 check_field(
                     loc,
                     path,
-                    coll,
+                    seg,
                     env.objects.keys().map(String::as_str).collect(),
                     "物集合",
                     "物.",
@@ -111,12 +104,12 @@ pub(super) fn check_path_exists(
                 );
             }
         }
-        Some("roles") => {
-            if rest.len() >= 2 {
+        Root::Roles => {
+            if let Some(seg) = path.segs.get(1) {
                 check_field(
                     loc,
                     path,
-                    &rest[1],
+                    seg,
                     env.role_fields.keys().map(String::as_str).collect(),
                     "角色字段",
                     "",
@@ -124,7 +117,7 @@ pub(super) fn check_path_exists(
                 );
             }
         }
-        _ => {
+        Root::Local(first) => {
             if !locals.contains_key(first) && first != "序号" && first != "项" {
                 let mut keys: Vec<&str> = locals.keys().map(String::as_str).collect();
                 keys.push("self");
@@ -138,105 +131,79 @@ pub(super) fn check_path_exists(
     }
 }
 
-// Drop the redundant `matrix` segment of an `orch.matrix.*` path.
-fn matrix_tail<'a>(first: &str, rest: &'a [String]) -> &'a [String] {
-    if first == "orch" && rest.first().map(String::as_str) == Some("matrix") {
-        &rest[1..]
-    } else {
-        rest
-    }
-}
-
-pub(super) fn lookup_path(path: &str, env: &TypeEnv, locals: &BTreeMap<String, Ty>) -> Ty {
-    let segs = static_segs(path);
-    let Some(first) = segs.first().map(String::as_str) else {
-        return Ty::Unknown;
-    };
-    let rest = &segs[1..];
-
-    match namespace_root(first) {
-        Some("回合") => lookup_field(&env.round_fields, rest),
-        Some("角色") => {
-            if first == "self" && rest.is_empty() {
-                return Ty::Str;
-            }
-            lookup_field(&env.role_fields, rest)
-        }
-        Some("roles") => match rest.len() {
-            0 => Ty::List(Box::new(Ty::Str)),
-            1 => Ty::Record(env.role_fields.clone()),
-            _ => env
+pub(super) fn lookup_path(path: &Path, env: &TypeEnv, locals: &BTreeMap<String, Ty>) -> Ty {
+    let rest = path.segs.as_slice();
+    match &path.root {
+        Root::Round => lookup_field(&env.round_fields, rest),
+        Root::SelfRef => Ty::Str,
+        Root::Role => lookup_field(&env.role_fields, rest),
+        Root::Roles => match rest {
+            [] => Ty::List(Box::new(Ty::Str)),
+            [_] => Ty::Record(env.role_fields.clone()),
+            [_, Seg::Lit(f), tail @ ..] => env
                 .role_fields
-                .get(&rest[1])
-                .map(|t| descend_ty(t, &rest[2..]))
+                .get(f)
+                .map(|t| descend_ty(t, tail))
                 .unwrap_or(Ty::Unknown),
+            _ => Ty::Unknown,
         },
-        Some("物") => lookup_field(&env.objects, rest),
-        Some("关系") => match rest.len() {
+        Root::Object => lookup_field(&env.objects, rest),
+        Root::Relation => match rest.len() {
             0 => Ty::Dict(Box::new(Ty::Graph)),
             1 => Ty::Graph,
             2 => Ty::List(Box::new(Ty::Str)),
             _ => Ty::Str,
         },
-        Some("matrix" | "orch") => match matrix_tail(first, rest).split_first() {
-            Some((k, tail)) => env
+        Root::Param => match rest.split_first() {
+            Some((Seg::Lit(k), tail)) => env
                 .param_fields
                 .get(k)
                 .map(|t| descend_ty(t, tail))
                 .unwrap_or(Ty::Unknown),
+            Some((Seg::Dyn(_), _)) => Ty::Unknown,
             None if env.param_fields.is_empty() => Ty::Unknown,
             None => Ty::Record(env.param_fields.clone()),
         },
-        _ => match locals.get(first) {
+        Root::Local(first) => match locals.get(first) {
             Some(t) if rest.is_empty() => t.clone(),
-            // Runtime deref of a local string ID into roles or object collections.
-            Some(t) if *t == Ty::Str => env
-                .role_fields
-                .get(&rest[0])
-                .map(|ft| descend_ty(ft, &rest[1..]))
-                .unwrap_or(Ty::Unknown),
+            Some(t) if *t == Ty::Str => match rest.split_first() {
+                Some((Seg::Lit(f), tail)) => env
+                    .role_fields
+                    .get(f)
+                    .map(|ft| descend_ty(ft, tail))
+                    .unwrap_or(Ty::Unknown),
+                _ => Ty::Unknown,
+            },
             Some(t) => descend_ty(t, rest),
             None => Ty::Unknown,
         },
     }
 }
 
-fn lookup_field(fields: &BTreeMap<String, Ty>, rest: &[String]) -> Ty {
-    match rest.split_first() {
-        Some((k, tail)) => fields
-            .get(k)
-            .map(|t| descend_ty(t, tail))
-            .unwrap_or(Ty::Unknown),
-        None => Ty::Record(fields.clone()),
-    }
+fn lookup_field(fields: &BTreeMap<String, Ty>, rest: &[Seg]) -> Ty {
+    descend_ty(&Ty::Record(fields.clone()), rest)
 }
 
-fn descend_ty(cur: &Ty, segs: &[String]) -> Ty {
-    if segs.is_empty() {
+fn descend_ty(cur: &Ty, segs: &[Seg]) -> Ty {
+    let Some((head, tail)) = segs.split_first() else {
         return cur.clone();
-    }
-    let head = &segs[0];
-    let tail = &segs[1..];
+    };
     match cur {
         Ty::List(elem) => descend_ty(elem, tail),
         Ty::Dict(val) => descend_ty(val, tail),
-        Ty::Record(fields) => {
-            if is_dynamic_key(head) {
+        Ty::Record(fields) => match head {
+            Seg::Dyn(_) => {
                 let mut acc: Option<Ty> = None;
                 for v in fields.values() {
                     acc = Some(join_opt(acc, descend_ty(v, tail)));
                 }
-                match acc {
-                    Some(t) => Ty::nullable(t),
-                    None => Ty::Null,
-                }
-            } else {
-                fields
-                    .get(head)
-                    .map(|t| descend_ty(t, tail))
-                    .unwrap_or(Ty::Unknown)
+                acc.map(Ty::nullable).unwrap_or(Ty::Null)
             }
-        }
+            Seg::Lit(k) => fields
+                .get(k)
+                .map(|t| descend_ty(t, tail))
+                .unwrap_or(Ty::Unknown),
+        },
         Ty::Graph if tail.is_empty() => Ty::List(Box::new(Ty::Str)),
         Ty::Graph => Ty::Str,
         Ty::Union(parts) => {
@@ -258,10 +225,4 @@ fn join_opt(acc: Option<Ty>, next: Ty) -> Ty {
         Some(prev) => Ty::join(prev, next),
         None => next,
     }
-}
-
-pub(super) use crate::score::syntax::path::static_segs;
-
-fn is_dynamic_key(seg: &str) -> bool {
-    seg.starts_with('[') && seg.ends_with(']')
 }

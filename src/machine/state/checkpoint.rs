@@ -9,7 +9,7 @@ use crate::score::schema::{
     clamp_field, field_default, field_initial, parse_field_decl, parse_reset_trigger, ResetTrigger,
     Score,
 };
-use crate::score::syntax::path::{static_field, static_segs, FieldRef};
+use crate::score::syntax::path::{FieldRef, Path};
 
 // Full serializable runtime state handed to `orch` only at suspension points.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,9 +178,8 @@ pub fn unwrap_default_map(map: &BTreeMap<String, Value>) -> BTreeMap<String, Val
 }
 
 // Look up the declared default value for a top-level field path, ignoring any role name in `roles.<r>.<k>`.
-pub fn declared_default(score: &Score, path: &str) -> Option<Value> {
-    let segs = static_segs(path);
-    let target = static_field(&segs)?;
+pub fn declared_default(score: &Score, path: &Path) -> Option<Value> {
+    let target = path.static_field()?;
     score
         .section_map(target.section)?
         .get(target.field)
