@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::machine::emit::{relation_logs, Call, CallVerb, LogData, Output};
 use crate::machine::eval::expr::eval_expr_read;
-use crate::machine::eval::path::write_path;
+use crate::machine::eval::path::with_read_tracker;
 use crate::machine::eval::source::{eval_data, resolve_source};
 use crate::machine::eval::template::{render_template, render_wake_template};
 use crate::machine::exec::block::BlockTable;
@@ -16,7 +16,7 @@ use crate::machine::exec::step::func::exec_func_call_step;
 use crate::machine::exec::step::mutate::{draw_bind, exec_mut_step, split_draw};
 use crate::machine::ops::value::as_num;
 use crate::machine::state::checkpoint::{
-    declared_default, reset_on_round_advance, reset_on_wake, unwrap_default_map, Checkpoint, Frame,
+    reset_on_read, reset_on_round_advance, reset_on_wake, unwrap_default_map, Checkpoint, Frame,
     LoopState, PendingRetry, PendingWake,
 };
 use crate::score::ast::step::Branch;
@@ -215,7 +215,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 return Ok(park(cp, LogData::Record(rendered)));
             }
             Step::唤醒(w) => {
-                let (args, role_list) = build_wake_args(score, cp, w, &scope).map_err(fail)?;
+                let (args, role_list, reads) = build_wake_args(score, cp, w, &scope).map_err(fail)?;
                 cp.pc_stack[top_idx].step_idx += 1;
                 if role_list.is_empty() {
                     return Ok(park(
@@ -236,14 +236,7 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                         .unwrap_or_default()
                 };
                 reset_on_wake(score, cp);
-                for path in &w.发完清空 {
-                    let clear_val = declared_default(score, path).unwrap_or_else(|| json!([]));
-                    for r in &role_list {
-                        let mut rscope = scope.clone();
-                        rscope.insert("role".into(), json!(r));
-                        write_path(score, cp, path, clear_val.clone(), &mut rscope);
-                    }
-                }
+                reset_on_read(score, cp, &reads);
                 for r in &role_list {
                     cp.last_wake.insert(r.clone(), action_order.clone());
                 }
@@ -255,7 +248,10 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
             }
             Step::说(s) => {
                 let to = render_template(&score.templates, cp, &s.对象, &scope).map_err(fail)?;
-                let text = render_template(&score.templates, cp, &s.内容, &scope).map_err(fail)?;
+                let (text_res, reads) =
+                    with_read_tracker(|| render_template(&score.templates, cp, &s.内容, &scope));
+                let text = text_res.map_err(fail)?;
+                reset_on_read(score, cp, &reads);
                 cp.pc_stack[top_idx].step_idx += 1;
                 if to != "all" && !cp.roles.contains_key(&to) {
                     return Ok(park(
@@ -280,7 +276,10 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                 if who.is_empty() {
                     continue;
                 }
-                let ask = render_template(&score.templates, cp, &p.话术, &scope).map_err(fail)?;
+                let (ask_res, reads) =
+                    with_read_tracker(|| render_template(&score.templates, cp, &p.话术, &scope));
+                let ask = ask_res.map_err(fail)?;
+                reset_on_read(score, cp, &reads);
                 let times = p.次数.max(1);
                 return Ok(call(CallVerb::Probe {
                     who,
@@ -398,22 +397,26 @@ fn build_wake_args(
     cp: &mut Checkpoint,
     w: &WakeStep,
     scope: &BTreeMap<String, Value>,
-) -> Result<(BTreeMap<String, String>, Vec<String>), String> {
+) -> Result<(BTreeMap<String, String>, Vec<String>, HashSet<crate::machine::state::checkpoint::ReadField>), String> {
     let mut out = BTreeMap::new();
     let Some(tpl) = score.templates.get(&w.模板) else {
-        return Ok((out, Vec::new()));
+        return Ok((out, Vec::new(), HashSet::new()));
     };
     let targets = resolve_source(cp, &w.对象, scope)?;
     let mut seen = HashSet::with_capacity(targets.len());
     let mut ordered = Vec::new();
-    for name in targets.iter().filter_map(Value::as_str) {
-        if !cp.roles.contains_key(name) || !seen.insert(name) {
-            continue;
+    let (res, reads) = with_read_tracker(|| -> Result<(), String> {
+        for name in targets.iter().filter_map(Value::as_str) {
+            if !cp.roles.contains_key(name) || !seen.insert(name) {
+                continue;
+            }
+            render_wake_for(name, score, cp, tpl, scope, &mut out)?;
+            ordered.push(name.to_string());
         }
-        render_wake_for(name, score, cp, tpl, scope, &mut out)?;
-        ordered.push(name.to_string());
-    }
-    Ok((out, ordered))
+        Ok(())
+    });
+    res?;
+    Ok((out, ordered, reads))
 }
 
 fn render_wake_for(

@@ -6,11 +6,17 @@
 # === I. PRELUDE ===
 role:
   active_next: false
-  dms: []
+  dms:
+    default: []
+    reset: read
   expanded: []
   expanding: false
-  feed: []
-  notices: []
+  feed:
+    default: []
+    reset: read
+  notices:
+    default: []
+    reset: read
   seen: []
   stance: 0
   username: ''
@@ -451,9 +457,6 @@ flow:
         - dm
         - unfollow
         - block
-        clear:
-        - role.notices
-        - role.dms
   init_follows:
   - set: roster = roles
   - set: total = count(roster)
@@ -595,10 +598,6 @@ outline:
         - view
         - unfollow
         - block
-        clear:
-        - role.notices
-        - role.dms
-        - role.feed
     - call: expand_round
     - probe:
         targets: roles

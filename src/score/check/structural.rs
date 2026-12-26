@@ -51,7 +51,7 @@ pub fn check_score(score: &Score) -> Vec<String> {
             if let Some(on) = decl.reset {
                 let Some(trigger) = parse_reset_trigger(on) else {
                     errors.push(format!(
-                        "{section}.{field}.重置 取值 `{on}` 无效：仅支持 `唤醒`、`推进回合` 或 `回合.<字段>` / `物.<字段>` / `角色.<字段>`"
+                        "{section}.{field}.重置 取值 `{on}` 无效：仅支持 `唤醒`、`推进回合`、`取用` 或 `回合.<字段>` / `物.<字段>` / `角色.<字段>`"
                     ));
                     continue;
                 };

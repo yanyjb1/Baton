@@ -463,8 +463,6 @@ pub struct WakeStep {
     pub 模板: String,
     #[serde(default, alias = "order", skip_serializing_if = "Vec::is_empty")]
     pub 结算顺序: Vec<String>,
-    #[serde(default, alias = "clear", skip_serializing_if = "Vec::is_empty")]
-    pub 发完清空: Vec<Path>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -541,6 +539,7 @@ impl Score {
 pub enum ResetTrigger {
     Wake,
     Round,
+    Read,
     Field {
         section: &'static str,
         field: String,
@@ -680,6 +679,12 @@ pub fn parse_reset_trigger(on: &str) -> Option<ResetTrigger> {
     }
     if STEP_KEYS.iter().any(|k| k.zh == "推进回合" && k.matches(trimmed)) {
         return Some(ResetTrigger::Round);
+    }
+    if crate::score::syntax::lexicon::RESET_TRIGGERS
+        .iter()
+        .any(|k| k.zh == "取用" && k.matches(trimmed))
+    {
+        return Some(ResetTrigger::Read);
     }
     let (ns, field) = trimmed.split_once('.')?;
     let field = field.trim();

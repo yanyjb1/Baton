@@ -234,7 +234,6 @@ pub const FIELD_KEYS: &[Keyword] = &[
     kw("模板", "template", "sheet", "引用的模板名"),
     kw("内容", "text", "text", "发言内容"),
     kw("结算顺序", "order", "order", "动作结算顺序"),
-    kw("发完清空", "clear", "clear", "唤醒后清空的路径"),
     kw("话术", "prompt", "prompt", "探针话术"),
     kw("延续", "carry", "carry", "推进回合时延续的回合字段"),
     kw("返回", "return", "return", "函数返回表达式"),
@@ -499,6 +498,14 @@ pub const LITERALS: &[Keyword] = &[
     kw("all", "all", "all", "全部目标（说.对象 默认）"),
 ];
 
+// Special field reset triggers beyond `唤醒` / `推进回合` / `<命名空间>.<字段>`.
+pub const RESET_TRIGGERS: &[Keyword] = &[kw(
+    "取用",
+    "read",
+    "read",
+    "字段在模板渲染中被读取后自动重置为默认值",
+)];
+
 pub const ROLE_FIELDS: &[Keyword] = &[
     kw(
         "名|name",
@@ -566,6 +573,10 @@ pub const CATEGORIES: &[Category] = &[
     Category {
         title: "字面量",
         items: LITERALS,
+    },
+    Category {
+        title: "重置周期",
+        items: RESET_TRIGGERS,
     },
 ];
 

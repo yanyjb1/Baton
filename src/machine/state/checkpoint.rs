@@ -1,7 +1,9 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+pub type ReadField = (&'static str, Option<String>, String);
 
 use crate::machine::ops::rng::Rng;
 use crate::machine::state::types::RoleInfo;
@@ -10,7 +12,7 @@ use crate::score::schema::{
     Score,
 };
 use crate::score::syntax::lexicon::resolve_role_field;
-use crate::score::syntax::path::{FieldRef, Path};
+use crate::score::syntax::path::FieldRef;
 
 // Full serializable runtime state handed to `orch` only at suspension points.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -182,15 +184,6 @@ pub fn unwrap_default_map(map: &BTreeMap<String, Value>) -> BTreeMap<String, Val
         .collect()
 }
 
-// Look up the declared default value for a top-level field path, ignoring any role name in `roles.<r>.<k>`.
-pub fn declared_default(score: &Score, path: &Path) -> Option<Value> {
-    let target = path.static_field()?;
-    score
-        .section_map(target.section)?
-        .get(target.field)
-        .map(field_initial)
-}
-
 // Collect `(field, default)` pairs from one static map whose `重置` trigger satisfies `pred`.
 fn matching_fields(
     map: &BTreeMap<String, Value>,
@@ -246,6 +239,43 @@ pub fn reset_on_wake(score: &Score, cp: &mut Checkpoint) {
     reset_role_and_objects(score, cp, None, &pred);
     for (field, default_val) in matching_fields(&score.round, &pred) {
         cp.round_vars.insert(field, default_val);
+    }
+}
+
+// Reset every `重置: 取用` field that was actually read during a prompt render.
+pub fn reset_on_read(score: &Score, cp: &mut Checkpoint, reads: &HashSet<ReadField>) {
+    if reads.is_empty() {
+        return;
+    }
+    let pred = |t: &ResetTrigger| matches!(t, ResetTrigger::Read);
+    let role_defaults: BTreeMap<String, Value> = matching_fields(&score.role, &pred)
+        .into_iter()
+        .collect();
+    let round_defaults: BTreeMap<String, Value> = matching_fields(&score.round, &pred)
+        .into_iter()
+        .collect();
+    let obj_defaults: BTreeMap<String, Value> = matching_fields(&score.objects, &pred)
+        .into_iter()
+        .collect();
+    for (section, role_opt, field) in reads {
+        match *section {
+            "角色" => {
+                if let (Some(rname), Some(default_val)) = (role_opt.as_deref(), role_defaults.get(field)) {
+                    apply_role_resets(cp, Some(rname), &[(field.clone(), default_val.clone())]);
+                }
+            }
+            "回合" => {
+                if let Some(default_val) = round_defaults.get(field) {
+                    cp.round_vars.insert(field.clone(), default_val.clone());
+                }
+            }
+            "物" => {
+                if let Some(default_val) = obj_defaults.get(field) {
+                    cp.objects.insert(field.clone(), default_val.clone());
+                }
+            }
+            _ => {}
+        }
     }
 }
 

@@ -90,7 +90,7 @@ impl Path {
         }
     }
 
-    // Map a static path onto the top-level static field it names (used by typecheck and `发完清空`).
+    // Map a static path onto the top-level static field it names (used by typecheck).
     pub fn static_field(&self) -> Option<FieldRef<'_>> {
         match (&self.root, self.segs.as_slice()) {
             (Root::Round, [Seg::Lit(f)]) => Some(FieldRef {
