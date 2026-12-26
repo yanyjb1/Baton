@@ -126,7 +126,7 @@
     简餐:
       cost: 20
       energy_gain: 0.108
-      upset_prob: 0.0
+      upset_prob: 0.01
       display: 一份简餐
     营养餐:
       cost: 40
@@ -147,7 +147,7 @@
       cost: 28
       energy_gain: 0.06
       upset_prob: 0.0
-      display: 一杯星巴克
+      display: 一杯星巴克，我去，可真舍得
     肠胃药:
       cost: 22
       energy_gain: 0.02
