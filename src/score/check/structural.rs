@@ -218,6 +218,12 @@ fn collect_step_calls(steps: &[Step]) -> Vec<String> {
                 collect_expr_calls(&arm.条件, &mut out);
             }
         }
+        Step::抽卡(s) => {
+            collect_expr_calls(&s.来源, &mut out);
+            if let Some(cnt) = &s.数量 {
+                collect_expr_calls(cnt, &mut out);
+            }
+        }
         _ => {}
     });
     out

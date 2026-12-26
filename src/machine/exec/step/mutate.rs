@@ -1,6 +1,6 @@
 // Non-suspending step execution: mutation primitives plus the inline interpreter shared by
 // action settlement and function bodies.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{json, Value};
 
@@ -8,10 +8,51 @@ use crate::machine::eval::path::{read_path, resolve_path, write_path, Scope};
 use crate::machine::eval::source::{eval_data, resolve_source};
 use crate::machine::exec::step::cond::{eval_cond, eval_step_expr};
 use crate::machine::exec::step::func::{eval_expr_mut_score, exec_func_call_step};
+use crate::machine::ops::rng::Rng;
 use crate::machine::ops::value::{as_num, str_list};
 use crate::machine::state::checkpoint::Checkpoint;
 use crate::score::schema::{CallTarget, NewRecordStep, PushStep, RemoveStep, Score, SetStep, Step};
+use crate::score::syntax::lexicon::normalize_bind;
 use crate::score::syntax::path::{Path, Root, Seg};
+
+// Resolve the loop binding key for `抽卡`: explicit name, `role` when all items are roles, else `项`.
+pub(crate) fn draw_bind(cp: &Checkpoint, explicit: Option<&str>, items: &[Value]) -> String {
+    if let Some(name) = explicit {
+        return normalize_bind(name).to_string();
+    }
+    let all_roles = !items.is_empty()
+        && items
+            .iter()
+            .all(|v| v.as_str().is_some_and(|s| cp.roles.contains_key(s)));
+    if all_roles {
+        "role".to_string()
+    } else {
+        "项".to_string()
+    }
+}
+
+// Randomly draw up to `count` items without replacement, returning `(picked, rest)`.
+pub(crate) fn split_draw(
+    items: Vec<Value>,
+    count: usize,
+    rng: &mut Rng,
+) -> (Vec<Value>, Vec<Value>) {
+    let n = items.len();
+    let k = count.min(n);
+    if k == 0 {
+        return (Vec::new(), items);
+    }
+    let mut indices: Vec<usize> = (0..n).collect();
+    rng.shuffle(&mut indices);
+    let picked_set: HashSet<usize> = indices[..k].iter().copied().collect();
+    let picked: Vec<Value> = indices[..k].iter().map(|&i| items[i].clone()).collect();
+    let rest: Vec<Value> = items
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, v)| (!picked_set.contains(&i)).then_some(v))
+        .collect();
+    (picked, rest)
+}
 
 #[derive(Debug, Clone)]
 pub struct RelationDelta {
@@ -57,14 +98,50 @@ pub fn exec_inline_steps(
             }
             Step::遍历(s) => {
                 let items = resolve_source(cp, &s.来源, scope)?;
-                let bind = crate::score::syntax::lexicon::normalize_bind(
-                    s.记为.as_deref().unwrap_or("项"),
-                )
-                .to_string();
+                let bind = normalize_bind(s.记为.as_deref().unwrap_or("项")).to_string();
                 for (idx, item) in items.into_iter().enumerate() {
                     scope.insert("序号".into(), json!(idx));
                     scope.insert(bind.clone(), item);
                     exec_inline_steps(score, cp, &s.步骤, scope, rel_log, allow_segments)?;
+                }
+            }
+            Step::抽卡(s) => {
+                let items = resolve_source(cp, &s.来源, scope)?;
+                let count = match &s.数量 {
+                    Some(e) => as_num(&eval_step_expr(cp, e, scope)?)
+                        .unwrap_or(1.0)
+                        .max(0.0) as usize,
+                    None => 1,
+                };
+                let bind = draw_bind(cp, s.记为.as_deref(), &items);
+                let (picked, rest) = split_draw(items, count, &mut cp.rng);
+                let saved_bind = scope.get(&bind).cloned();
+                let saved_idx = scope.get("序号").cloned();
+                for (idx, item) in picked.into_iter().enumerate() {
+                    scope.insert("序号".into(), json!(idx));
+                    scope.insert(bind.clone(), item);
+                    exec_inline_steps(score, cp, &s.选中, scope, rel_log, allow_segments)?;
+                }
+                for (idx, item) in rest.into_iter().enumerate() {
+                    scope.insert("序号".into(), json!(idx));
+                    scope.insert(bind.clone(), item);
+                    exec_inline_steps(score, cp, &s.未中, scope, rel_log, allow_segments)?;
+                }
+                match saved_bind {
+                    Some(v) => {
+                        scope.insert(bind, v);
+                    }
+                    None => {
+                        scope.remove(&bind);
+                    }
+                }
+                match saved_idx {
+                    Some(v) => {
+                        scope.insert("序号".into(), v);
+                    }
+                    None => {
+                        scope.remove("序号");
+                    }
                 }
             }
             Step::调用(CallTarget::Func { name, args }) => {

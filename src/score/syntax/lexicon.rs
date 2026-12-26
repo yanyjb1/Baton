@@ -198,6 +198,7 @@ pub const STEP_KEYS: &[Keyword] = &[
     kw("如果", "if", "if", "条件分支"),
     kw("重复", "repeat", "repeat", "固定次数循环"),
     kw("遍历", "each", "each", "遍历来源集合"),
+    kw("抽卡", "draw", "draw", "从候选列表随机抽取并分流执行"),
     kw("调用", "call", "call", "调用流程段"),
     kw("记录", "log", "log", "输出一条日志"),
     kw("唤醒", "wake", "downbeat", "唤醒角色并收集回复"),
@@ -239,6 +240,9 @@ pub const FIELD_KEYS: &[Keyword] = &[
     kw("返回", "return", "return", "函数返回表达式"),
     kw("说明", "description", "description", "动作说明"),
     kw("角色", "role", "voice", "重问目标角色"),
+    kw("数量", "count", "count", "抽卡数量（默认 1）"),
+    kw("选中", "picked", "picked", "抽卡中签元素的执行步骤"),
+    kw("未中", "rest", "rest", "抽卡落选元素的执行步骤"),
 ];
 
 // Built-in pure operators callable via `设.调用` or inline `函数(...)`.
@@ -262,10 +266,10 @@ pub const OPERATORS: &[Keyword] = &[
         OpId::RandInt,
     ),
     rng_op_kw(
-        "选一个",
-        "choose|pick",
-        "choose|pick",
-        "从列表随机取一个",
+        "抽卡",
+        "draw",
+        "draw",
+        "从列表随机抽取（默认 1 个，传数量时返回子列表）",
         OpId::Choose,
     ),
     rng_op_kw("洗牌", "shuffle", "shuffle", "随机打乱列表", OpId::Shuffle),

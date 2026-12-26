@@ -32,10 +32,20 @@ pub fn call_builtin(op: OpId, args: &[Value], rng: &mut Rng) -> Value {
                 json!(lo + rng.gen_range(0, (hi - lo) as usize) as i64)
             }
         }
-        OpId::Choose => match args.first().and_then(Value::as_array) {
-            Some(arr) if !arr.is_empty() => arr[rng.gen_range(0, arr.len())].clone(),
-            _ => Value::Null,
-        },
+        OpId::Choose => {
+            if args.len() >= 2 {
+                let n = num_arg(args, 1, 1.0).max(0.0) as usize;
+                let mut copy = list_arg(args, 0);
+                rng.shuffle(&mut copy);
+                copy.truncate(n);
+                Value::Array(copy)
+            } else {
+                match args.first().and_then(Value::as_array) {
+                    Some(arr) if !arr.is_empty() => arr[rng.gen_range(0, arr.len())].clone(),
+                    _ => Value::Null,
+                }
+            }
+        }
         OpId::Shuffle => {
             let mut copy = list_arg(args, 0);
             rng.shuffle(&mut copy);

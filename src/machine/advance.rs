@@ -13,7 +13,7 @@ use crate::machine::eval::template::{render_template, render_wake_template};
 use crate::machine::exec::block::BlockTable;
 use crate::machine::exec::step::cond::{eval_cond, eval_step_expr, merged_locals};
 use crate::machine::exec::step::func::exec_func_call_step;
-use crate::machine::exec::step::mutate::exec_mut_step;
+use crate::machine::exec::step::mutate::{draw_bind, exec_mut_step, split_draw};
 use crate::machine::ops::value::as_num;
 use crate::machine::state::checkpoint::{
     declared_default, reset_on_round_advance, reset_on_wake, unwrap_default_map, Checkpoint, Frame,
@@ -160,6 +160,41 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
                             bind,
                         },
                     );
+                }
+            }
+            Step::抽卡(s) => {
+                let items = resolve_source(cp, &s.来源, &scope).map_err(fail)?;
+                let count = match &s.数量 {
+                    Some(e) => as_num(&eval_step_expr(cp, e, &scope).map_err(fail)?)
+                        .unwrap_or(1.0)
+                        .max(0.0) as usize,
+                    None => 1,
+                };
+                let bind = draw_bind(cp, s.记为.as_deref(), &items);
+                let (picked, rest) = split_draw(items, count, &mut cp.rng);
+                cp.pc_stack[top_idx].step_idx += 1;
+                // Push `未中` first so LIFO stack runs `选中` before `未中`.
+                for (branch, body, group) in [
+                    (Branch::Rest, &s.未中, rest),
+                    (Branch::Picked, &s.选中, picked),
+                ] {
+                    if !body.is_empty() {
+                        if let Some(first) = group.first().cloned() {
+                            let mut fscope = scope.clone();
+                            fscope.insert("序号".into(), json!(0));
+                            fscope.insert(bind.clone(), first);
+                            push_loop_frame(
+                                cp,
+                                &branch_id(&block_id, step_idx, branch),
+                                fscope,
+                                LoopState::Each {
+                                    items: group,
+                                    idx: 0,
+                                    bind: bind.clone(),
+                                },
+                            );
+                        }
+                    }
                 }
             }
             Step::调用(CallTarget::Func { name, args }) => {

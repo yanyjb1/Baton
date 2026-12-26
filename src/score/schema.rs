@@ -130,6 +130,7 @@ pub enum Step {
     如果(IfStep),
     重复(RepeatStep),
     遍历(EachStep),
+    抽卡(DrawStep),
     调用(CallTarget),
     记录(DataVal),
     唤醒(WakeStep),
@@ -165,6 +166,23 @@ impl Serialize for Step {
             }
             Step::重复(x) => m.serialize_entry("重复", x)?,
             Step::遍历(x) => m.serialize_entry("遍历", x)?,
+            Step::抽卡(x) => {
+                let st = current_style();
+                let head = match &x.记为 {
+                    Some(b) => format!("{b} in {}", x.来源.fmt_style(st)),
+                    None => x.来源.fmt_style(st),
+                };
+                m.serialize_entry("抽卡", &head)?;
+                if let Some(cnt) = &x.数量 {
+                    m.serialize_entry("数量", cnt)?;
+                }
+                if !x.选中.is_empty() {
+                    m.serialize_entry("选中", &x.选中)?;
+                }
+                if !x.未中.is_empty() {
+                    m.serialize_entry("未中", &x.未中)?;
+                }
+            }
             Step::调用(x) => m.serialize_entry("调用", x)?,
             Step::记录(x) => m.serialize_entry("记录", x)?,
             Step::唤醒(x) => m.serialize_entry("唤醒", x)?,
@@ -188,7 +206,7 @@ impl<'de> Deserialize<'de> for Step {
             .iter()
             .find_map(|(k, v)| step_kw(k).map(|zh| (k, v, zh)))
             .ok_or_else(|| serde::de::Error::custom("步骤缺少动作关键字"))?;
-        if zh != "如果" && obj.len() != 1 {
+        if !matches!(zh, "如果" | "抽卡") && obj.len() != 1 {
             return Err(serde::de::Error::custom(format!("步骤 `{k}` 不能包含多余键")));
         }
         let err = |e: serde_json::Error| serde::de::Error::custom(format!("步骤 `{k}` 格式错误: {e}"));
@@ -209,6 +227,7 @@ impl<'de> Deserialize<'de> for Step {
                 }))
             }
             "如果" => Ok(Step::如果(parse_if(obj).map_err(msg)?)),
+            "抽卡" => Ok(Step::抽卡(parse_draw(obj).map_err(msg)?)),
             "遍历" => {
                 let Some(map) = v.as_object().filter(|m| m.len() == 1) else {
                     return Err(serde::de::Error::custom("`遍历` 格式应为 `{ 变量 in 来源: [步骤...] }`"));
@@ -291,6 +310,49 @@ fn parse_if(map: &serde_json::Map<String, Value>) -> Result<IfStep, String> {
     })
 }
 
+fn parse_draw(map: &serde_json::Map<String, Value>) -> Result<DrawStep, String> {
+    let (mut src, mut bind, mut count, mut picked, mut rest) =
+        (None, None, None, Vec::new(), Vec::new());
+    for (k, v) in map {
+        let zh = STEP_KEYS
+            .iter()
+            .chain(FIELD_KEYS.iter())
+            .find(|kw| kw.matches(k))
+            .map(|kw| kw.zh);
+        match zh {
+            Some("抽卡") => {
+                let s = v.as_str().ok_or("`抽卡` 来源必须是表达式字符串")?;
+                if let Some((b, expr_s)) = s.split_once(" in ") {
+                    bind = Some(b.trim().to_string());
+                    src = Some(parse_expr(expr_s.trim())?);
+                } else {
+                    src = Some(parse_expr(s.trim())?);
+                }
+            }
+            Some("数量") => {
+                count = Some(match v {
+                    Value::Number(n) => Expr::Num(n.as_f64().ok_or("`数量` 必须是有限数字")?),
+                    Value::String(s) => parse_expr(s)?,
+                    _ => return Err("`数量` 必须是数字或表达式字符串".to_string()),
+                });
+            }
+            Some("选中") => picked = steps_of(v)?,
+            Some("未中") => rest = steps_of(v)?,
+            _ => return Err(format!("`抽卡` 不允许键 `{k}`")),
+        }
+    }
+    if picked.is_empty() && rest.is_empty() {
+        return Err("`抽卡` 至少需要提供 `选中` 或 `未中` 步骤".to_string());
+    }
+    Ok(DrawStep {
+        来源: src.ok_or("`抽卡` 缺少来源表达式")?,
+        记为: bind,
+        数量: count,
+        选中: picked,
+        未中: rest,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct SetStep {
     pub 目标: Vec<Path>,
@@ -367,6 +429,15 @@ pub struct EachStep {
     pub 来源: Expr,
     pub 记为: Option<String>,
     pub 步骤: Vec<Step>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DrawStep {
+    pub 来源: Expr,
+    pub 记为: Option<String>,
+    pub 数量: Option<Expr>,
+    pub 选中: Vec<Step>,
+    pub 未中: Vec<Step>,
 }
 
 impl Serialize for EachStep {

@@ -70,7 +70,9 @@ fn walk(
                 step::Branch::Then => branches.then.clone(),
                 step::Branch::ElseIf(idx) => branches.elif.get(idx).cloned().unwrap_or_default(),
                 step::Branch::Else => branches.else_.clone(),
-                step::Branch::Body => branches.body.clone(),
+                step::Branch::Body | step::Branch::Picked | step::Branch::Rest => {
+                    branches.body.clone()
+                }
             };
             walk(
                 env,
@@ -147,6 +149,16 @@ fn visit_step(
         Step::遍历(s) => {
             let elem = infer_source_elem(&s.来源, env, locals, report_loc, errors);
             branches.body = loop_locals(&same, s.记为.as_ref(), elem);
+        }
+        Step::抽卡(s) => {
+            let elem = infer_source_elem(&s.来源, env, locals, report_loc, errors);
+            if !collect {
+                if let Some(cnt) = &s.数量 {
+                    let _ = infer_expr(cnt, env, locals, loc, errors);
+                }
+            }
+            let bind = s.记为.clone().unwrap_or_else(|| "项".to_string());
+            branches.body = loop_locals(&same, Some(&bind), elem);
         }
         Step::唤醒(w) if !collect => {
             let _ = infer_source_elem(&w.对象, env, locals, loc, errors);

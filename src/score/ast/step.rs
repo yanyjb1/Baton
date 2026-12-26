@@ -9,6 +9,8 @@ pub enum Branch {
     ElseIf(usize),
     Else,
     Body,
+    Picked,
+    Rest,
 }
 
 impl Branch {
@@ -18,6 +20,8 @@ impl Branch {
             Branch::ElseIf(i) => format!("否则如果[{i}]"),
             Branch::Else => "否则".to_string(),
             Branch::Body => "步骤".to_string(),
+            Branch::Picked => "选中".to_string(),
+            Branch::Rest => "未中".to_string(),
         }
     }
 
@@ -27,6 +31,8 @@ impl Branch {
             Branch::ElseIf(i) => format!("elif{i}"),
             Branch::Else => "else".to_string(),
             Branch::Body => "body".to_string(),
+            Branch::Picked => "picked".to_string(),
+            Branch::Rest => "rest".to_string(),
         }
     }
 }
@@ -45,6 +51,7 @@ pub fn children(step: &Step) -> Vec<(Branch, &[Step])> {
         }
         Step::重复(s) => vec![(Branch::Body, &s.步骤)],
         Step::遍历(s) => vec![(Branch::Body, &s.步骤)],
+        Step::抽卡(s) => vec![(Branch::Picked, &s.选中), (Branch::Rest, &s.未中)],
         _ => Vec::new(),
     }
 }

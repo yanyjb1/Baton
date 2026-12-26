@@ -226,9 +226,8 @@ action:
             target: relation.follows[role]
             value: '{{other}}'
         - set: cands = difference(roles, relation.follows[role], relation.blocks[role], role)
-        - set: newcomer = choose(cands)
-        - if: newcomer != null
-          then:
+        - draw: newcomer in cands
+          picked:
           - add:
               target: relation.follows[role]
               value: '{{newcomer}}'
@@ -415,9 +414,8 @@ action:
           target: relation.follows[role]
           value: '{{other}}'
       - set: cands = difference(roles, relation.follows[role], relation.blocks[role], role)
-      - set: newcomer = choose(cands)
-      - if: newcomer != null
-        then:
+      - draw: newcomer in cands
+        picked:
         - add:
             target: relation.follows[role]
             value: '{{newcomer}}'
@@ -505,8 +503,8 @@ flow:
   - each:
       person in roles:
       - set: roles[person].stance = round.stance_pool[序号]
-      - set: first = choose(object.first_names)
-      - set: last = choose(object.last_names)
+      - set: first = draw(object.first_names)
+      - set: last = draw(object.last_names)
       - set: newname = concat(first, '_', last)
       - if: newname in round.used_names
         then:
@@ -553,8 +551,7 @@ flow:
     - if: sample_n < 1
       then:
       - set: sample_n = 1
-    - set: shuffled = shuffle(roles)
-    - set: round.active = take(shuffled, sample_n)
+    - set: round.active = draw(roles, sample_n)
   - each:
       person in roles:
       - set: roles[person].active_next = false

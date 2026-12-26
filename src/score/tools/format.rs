@@ -111,7 +111,7 @@ fn rename_steps(val: &mut Value, style: Style) {
                             m.values_mut().for_each(|s| rename_steps(s, style));
                         }
                     }
-                    "那么" | "否则" => rename_steps(&mut v, style),
+                    "那么" | "否则" | "选中" | "未中" => rename_steps(&mut v, style),
                     "否则如果" => {
                         if let Some(arms) = v.as_sequence_mut() {
                             for arm in arms {

@@ -290,8 +290,8 @@ const SIGS: &[Sig] = &[
     sig(
         OpId::Choose,
         1,
-        Some(1),
-        NumericArgs::None,
+        Some(2),
+        NumericArgs::Second,
         Ret::ChooseNullable,
     ),
     sig(
@@ -462,10 +462,19 @@ fn check_builtin_call(
         Ret::FindNullable => Ty::nullable(
             arg_tys.first().cloned().map_or(Ty::Unknown, list_elem),
         ),
-        Ret::ChooseNullable => match arg_tys.first() {
-            Some(Ty::List(e)) => Ty::nullable(*e.clone()),
-            _ => Ty::Unknown,
-        },
+        Ret::ChooseNullable => {
+            if arg_tys.len() >= 2 {
+                arg_tys
+                    .first()
+                    .cloned()
+                    .unwrap_or(Ty::List(Box::new(Ty::Unknown)))
+            } else {
+                match arg_tys.first() {
+                    Some(Ty::List(e)) => Ty::nullable(*e.clone()),
+                    _ => Ty::Unknown,
+                }
+            }
+        }
         Ret::AllocateList => Ty::List(Box::new(allocate_elem(arg_tys.get(1)))),
         Ret::DefaultJoin => match (arg_tys.first(), arg_tys.get(1)) {
             (Some(a), Some(b)) => Ty::join(a.non_null(), b.clone()),
