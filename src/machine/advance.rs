@@ -142,7 +142,10 @@ fn advance_inner(score: &Score, blocks: &BlockTable, cp: &mut Checkpoint) -> Res
             }
             Step::遍历(s) => {
                 let items = resolve_source(cp, &s.来源, &scope).map_err(fail)?;
-                let bind = s.记为.clone().unwrap_or_else(|| "项".into());
+                let bind = crate::score::syntax::lexicon::normalize_bind(
+                    s.记为.as_deref().unwrap_or("项"),
+                )
+                .to_string();
                 cp.pc_stack[top_idx].step_idx += 1;
                 if let Some(first) = items.first().cloned() {
                     scope.insert("序号".into(), json!(0));

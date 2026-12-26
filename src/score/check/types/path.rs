@@ -49,7 +49,6 @@ pub(super) fn check_path_exists(
                 );
             }
         }
-        Root::SelfRef => {}
         Root::Role => {
             if let Some(seg) = path.segs.first() {
                 check_field(
@@ -135,8 +134,13 @@ pub(super) fn lookup_path(path: &Path, env: &TypeEnv, locals: &BTreeMap<String, 
     let rest = path.segs.as_slice();
     match &path.root {
         Root::Round => lookup_field(&env.round_fields, rest),
-        Root::SelfRef => Ty::Str,
-        Root::Role => lookup_field(&env.role_fields, rest),
+        Root::Role => {
+            if rest.is_empty() {
+                Ty::Str
+            } else {
+                lookup_field(&env.role_fields, rest)
+            }
+        }
         Root::Roles => match rest {
             [] => Ty::List(Box::new(Ty::Str)),
             [_] => Ty::Record(env.role_fields.clone()),

@@ -3,259 +3,338 @@
 # 引擎自动记录：动作流水（action）、解析异常（unmatched/missing_required）、关系增删（relation）与回合快照（round_summary）。
 
 # === I. PRELUDE ===
-voice:
-  username: ""
-  立场: 0
-  # 基础版不写通知；仅在启用 comments 插件时由评论/回复动作填充。
-  通知: []
-  私信: []
+角色:
+  username: ''
   已看帖: []
   待看帖: []
   活跃下轮: false
+  私信: []
+  立场: 0
+  通知: []
 
-bar:
-  活跃: []
+回合:
   已发帖: []
-  立场池: []
   已用名: []
+  活跃: []
+  立场池: []
 
-chord:
+关系:
   关注: {}
   拉黑: {}
 
-props:
+物:
+  名池:
+  - maya
+  - daniel
+  - sofia
+  - james
+  - priya
+  - carlos
+  - emma
+  - noah
+  - aisha
+  - liam
+  - grace
+  - omar
+  - nina
+  - ethan
+  - lucia
+  - samuel
+  - chloe
+  - arjun
+  - hannah
+  - marcus
+  姓池:
+  - ortiz
+  - chen
+  - kim
+  - patel
+  - brooks
+  - nakamura
+  - silva
+  - haddad
+  - murphy
+  - okafor
+  - novak
+  - reyes
+  - singh
+  - ward
+  - costa
+  - hughes
+  - ali
+  - flores
+  - bianchi
+  - park
   帖: {}
   立场权重:
-    "-2": 0.1
-    "-1": 0.2
-    "0": 0.4
-    "1": 0.2
-    "2": 0.1
+    '-1': 0.2
+    '-2': 0.1
+    '0': 0.4
+    '1': 0.2
+    '2': 0.1
   立场标签:
-    "-2": "强烈反对"
-    "-1": "轻度反对"
-    "0": "中立"
-    "1": "轻度支持"
-    "2": "强烈支持"
-  名池: [maya, daniel, sofia, james, priya, carlos, emma, noah, aisha, liam, grace, omar, nina, ethan, lucia, samuel, chloe, arjun, hannah, marcus]
-  姓池: [ortiz, chen, kim, patel, brooks, nakamura, silva, haddad, murphy, okafor, novak, reyes, singh, ward, costa, hughes, ali, flores, bianchi, park]
-
+    '-1': 轻度反对
+    '-2': 强烈反对
+    '0': 中立
+    '1': 轻度支持
+    '2': 强烈支持
 
 # === II. CADENZA ===
-sheet:
+模板:
+  一条动态:
+    参数:
+    - 帖
+    - 人
+    - 评论上限
+    唱词: |
+      {{如果 帖.作者 in 关系.拉黑[人]}}[{{帖.id}}] @{{角色们[帖.作者].username}} (已屏蔽){{否则}}[{{帖.id}}] @{{角色们[帖.作者].username}} (第 {{帖.回合}} 轮){{模板.点赞显示(帖)}}: {{帖.正文}}{{模板.评论区(帖, 人, 评论上限)}}{{/如果}}
   开局:
-    params: []
-    lyric: |
-      你在这个平台上的用户名是 @{{self.username}}。
-      你对「{{orch.matrix.topic}}」的初始立场是：{{self.立场}}（{{物.立场标签.[self.立场]}}）。
+    唱词: |
+      你在这个平台上的用户名是 @{{角色.username}}。
+      你对「{{matrix.topic}}」的初始立场是：{{角色.立场}}（{{物.立场标签[角色.立场]}}）。
 
       请用 POST 的格式发布你的第一条帖子（约 50 字），表达你的看法：
-      {{cue.发帖}}
+      {{动作.发帖}}
   点赞显示:
-    params: [对象]
-    lyric: ""
-  评论区:
-    params: [帖, 人, 评论上限]
-    lyric: ""
-  一条动态:
-    params: [帖, 人, 评论上限]
-    lyric: |
-      {{if 帖.作者 in 关系.拉黑[人]}}[{{帖.id}}] @{{roles.[帖.作者].username}} (已屏蔽){{else}}[{{帖.id}}] @{{roles.[帖.作者].username}} (第 {{帖.回合}} 轮){{sheet.点赞显示(帖)}}: {{帖.正文}}{{sheet.评论区(帖, 人, 评论上限)}}{{/if}}
+    参数:
+    - 对象
+    唱词: ''
   看板:
-    params: []
-    lyric: |
-      === 第 {{round.value}} 轮（你是 @{{self.username}}）===
-      {{if count(self.通知) > 0}}
+    唱词: |
+      === 第 {{回合.value}} 轮（你是 @{{角色.username}}）===
+      {{如果 计数(角色.通知) > 0}}
       [通知]
-      {{each 事件 in self.通知}}
-      {{if 事件.来自 in 关系.拉黑[self]}}- @(已屏蔽) {{事件.类}}了你（已屏蔽）{{else}}- @{{roles.[事件.来自].username}} {{事件.类}}了你 [{{事件.帖号}}]: {{事件.正文}}{{/if}}
-      {{/each}}
-      {{/if}}
+      {{遍历 事件 in 角色.通知}}
+      {{如果 事件.来自 in 关系.拉黑[角色]}}- @(已屏蔽) {{事件.类}}了你（已屏蔽）{{否则}}- @{{角色们[事件.来自].username}} {{事件.类}}了你 [{{事件.帖号}}]: {{事件.正文}}{{/如果}}
+      {{/遍历}}
+      {{/如果}}
 
       [来自你关注的人的动态]
-      {{if count(self.待看帖) > 0}}{{each 帖 in self.待看帖}}{{sheet.一条动态(帖, self, 5)}}
-      {{/each}}{{else}}（本轮没有新动态）{{/if}}
+      {{如果 计数(角色.待看帖) > 0}}{{遍历 帖 in 角色.待看帖}}{{模板.一条动态(帖, 角色, 5)}}
+      {{/遍历}}{{否则}}（本轮没有新动态）{{/如果}}
 
-      {{if count(self.私信) > 0}}
+      {{如果 计数(角色.私信) > 0}}
       [私信]
-      {{each 信 in self.私信}}
-      {{if 信.来自 in 关系.拉黑[self]}}- @(已屏蔽): （已屏蔽）{{else}}- @{{roles.[信.来自].username}}: {{信.正文}}{{/if}}
-      {{/each}}
-      {{/if}}
+      {{遍历 信 in 角色.私信}}
+      {{如果 信.来自 in 关系.拉黑[角色]}}- @(已屏蔽): （已屏蔽）{{否则}}- @{{角色们[信.来自].username}}: {{信.正文}}{{/如果}}
+      {{/遍历}}
+      {{/如果}}
 
-      你当前关注：{{each 人 in 关系.关注[self]}}@{{roles.[人].username}} {{/each}}。{{if count(关系.拉黑[self]) > 0}} 你已拉黑：{{each 人 in 关系.拉黑[self]}}@{{roles.[人].username}} {{/each}}。{{/if}}
+      你当前关注：{{遍历 人 in 关系.关注[角色]}}@{{角色们[人].username}} {{/遍历}}。{{如果 计数(关系.拉黑[角色]) > 0}} 你已拉黑：{{遍历 人 in 关系.拉黑[角色]}}@{{角色们[人].username}} {{/遍历}}。{{/如果}}
       本轮你要做什么？每行一个操作（或 PASS）：
-      {{cue.发帖}}
-      {{cue.私信}}
-      {{cue.取关}}
+      {{动作.发帖}}
+      {{动作.私信}}
+      {{动作.取关}}
+  评论区:
+    参数:
+    - 帖
+    - 人
+    - 评论上限
+    唱词: ''
 
-cue:
+动作:
   发帖:
-    format: "POST: {{内容}}"
-    description: "发布一条新帖（每轮最多 1 条）"
-    execute:
-      - if: "self not in round.已发帖"
-        then:
-          - add: { target: "round.已发帖", value: "{{self}}" }
-          - create:
-              collection: 帖
-              prefix: P
-              bind: 帖号
-              fields: { 作者: "{{self}}", 回合: "{{round.value}}", 正文: "{{内容}}", 点赞: [], 点踩: [] }
-          - each:
-              人 in reverse(关系.关注, self):
-                - if: "self not in 关系.拉黑[人]"
-                  then:
-                    - set: "roles.[人].活跃下轮 = true"
-
-  私信:
-    format: "DM @{{目标名}}: {{内容}}"
-    description: "给某人发私信"
-    execute:
-      - set: "对方 = find(roles, username = 目标名)"
-      - if: "对方 != null && 对方 != self && 对方 not in 关系.拉黑[self]"
-        then:
-          - if: "self not in 关系.拉黑[对方]"
-            then:
-              - add: { target: "roles.[对方].私信", value: { 来自: "{{self}}", 正文: "{{内容}}" } }
-              - set: "roles.[对方].活跃下轮 = true"
-
+    格式: 'POST: {{内容}}'
+    说明: 发布一条新帖（每轮最多 1 条）
+    执行:
+    - 如果: 角色 not in 回合.已发帖
+      那么:
+      - 加入:
+          目标: 回合.已发帖
+          值: '{{角色}}'
+      - 新建:
+          集合: 帖
+          前缀: P
+          字段:
+            作者: '{{角色}}'
+            回合: '{{回合.value}}'
+            正文: '{{内容}}'
+            点赞: []
+            点踩: []
+          记为: 帖号
+      - 遍历:
+          人 in 反向(关系.关注, 角色):
+          - 如果: 角色 not in 关系.拉黑[人]
+            那么:
+            - 设: 角色们[人].活跃下轮 = true
   取关:
-    format: "UNFOLLOW @{{目标名}}"
-    description: "取消关注某人，平台会为你重新连一个新人"
-    execute:
-      - set: "对方 = find(roles, username = 目标名)"
-      - if: "对方 != null && 对方 in 关系.关注[self]"
-        then:
-          - remove: { target: "关系.关注[self]", value: "{{对方}}" }
-          - set: "候选 = difference(roles, 关系.关注[self], 关系.拉黑[self], self)"
-          - set: "新人 = choose(候选)"
-          - if: "新人 != null"
-            then:
-              - add: { target: "关系.关注[self]", value: "{{新人}}" }
-              - set: "roles.[self].活跃下轮 = true"
+    格式: UNFOLLOW @{{目标名}}
+    说明: 取消关注某人，平台会为你重新连一个新人
+    执行:
+    - 设: 对方 = 查找(角色们, username=目标名)
+    - 如果: 对方 != null and 对方 in 关系.关注[角色]
+      那么:
+      - 移除:
+          目标: 关系.关注[角色]
+          值: '{{对方}}'
+      - 设: 候选 = 差集(角色们, 关系.关注[角色], 关系.拉黑[角色], 角色)
+      - 设: 新人 = 选一个(候选)
+      - 如果: 新人 != null
+        那么:
+        - 加入:
+            目标: 关系.关注[角色]
+            值: '{{新人}}'
+        - 设: 角色们[角色].活跃下轮 = true
+  私信:
+    格式: 'DM @{{目标名}}: {{内容}}'
+    说明: 给某人发私信
+    执行:
+    - 设: 对方 = 查找(角色们, username=目标名)
+    - 如果: 对方 != null and 对方 != 角色 and 对方 not in 关系.拉黑[角色]
+      那么:
+      - 如果: 角色 not in 关系.拉黑[对方]
+        那么:
+        - 加入:
+            目标: 角色们[对方].私信
+            值:
+              来自: '{{角色}}'
+              正文: '{{内容}}'
+        - 设: 角色们[对方].活跃下轮 = true
 
-phrase:
-  # 按权重分配初始立场并洗牌（余数按 [0, -1, 1, -2, 2] 轮流补），同时从名池组合不重名的 username。
-  初始化设定:
-    - set: "总人数 = count(roles)"
-    - set: "轮补顺序 = ['0', '-1', '1', '-2', '2']"
-    - set: "round.立场池 = []"
-    - each:
-        键 in 轮补顺序:
-          - set: "名额 = floor(总人数 * default(物.立场权重.[键], 0))"
-          - repeat:
-              times: 名额
-              steps:
-                - add: { target: "round.立场池", value: "{{to_int(键)}}" }
-    - set: "余数 = 总人数 - count(round.立场池)"
-    - repeat:
-        times: 余数
-        steps:
-          - set: "补键 = 轮补顺序.[序号 % 5]"
-          - add: { target: "round.立场池", value: "{{to_int(补键)}}" }
-    - set: "round.立场池 = shuffle(round.立场池)"
-    - each:
-        人 in roles:
-          - set: "roles.[人].立场 = round.立场池.[序号]"
-          - set: "名 = choose(物.名池)"
-          - set: "姓 = choose(物.姓池)"
-          - set: "新名 = concat(名, '_', 姓)"
-          - if: "新名 in round.已用名"
-            then:
-              - set: "新名 = concat(新名, 序号)"
-          - set: "roles.[人].username = 新名"
-          - add: { target: "round.已用名", value: "{{新名}}" }
-          - log: { type: init_role, round: 0, role: "{{人}}", username: "{{新名}}", 立场: "{{roles.[人].立场}}" }
-
-  # 初始化关注网：先连左右各 2 位近邻，再用通用的 随机重连 以 0.1 概率改连新人。
-  初始化关注:
-    - set: "名单 = roles"
-    - set: "总人数 = count(名单)"
-    - if: "总人数 > 1"
-      then:
-        - each:
-            人 in 名单:
-              - set: "我的序号 = 序号"
-              - set: "关系.关注[人] = []"
-              - repeat:
-                  times: 2
-                  steps:
-                    - set: "步长 = 序号 + 1"
-                    - set: "左边 = (我的序号 - 步长) % 总人数"
-                    - set: "右边 = (我的序号 + 步长) % 总人数"
-                    - set: "邻人 = [名单[左边], 名单[右边]]"
-                    - each:
-                        目标人 in 邻人:
-                          - if: "目标人 != 人"
-                            then:
-                              - add: { target: "关系.关注[人]", value: "{{目标人}}" }
-        - set: "关系.关注 = rewire(关系.关注, 名单, 0.1)"
-
-# 每轮把所有关注者的未读新帖按回合倒序取前 8 条塞进待看帖，并记入已看帖。
+流程:
   准备看板:
-    - each:
-        人 in round.活跃:
-          - set: "roles.[人].待看帖 = []"
-          - set: "可见作者 = difference(关系.关注[人], 关系.拉黑[人])"
-          - each:
-              作者 in 可见作者:
-                - each:
-                    帖 in filter(物.帖, 作者 = 作者):
-                      - if: "帖.id not in roles.[人].已看帖"
-                        then:
-                          - add: { target: "roles.[人].待看帖", value: "{{帖}}" }
-          - set: "排序后 = sort(roles.[人].待看帖, 'id', '降序')"
-          - set: "排序后 = sort(排序后, '回合', '降序')"
-          - set: "roles.[人].待看帖 = take(排序后, 8)"
-          - each:
-              帖 in roles.[人].待看帖:
-                - add: { target: "roles.[人].已看帖", value: "{{帖.id}}" }
-
-  # 没人被激活时随机抽 20%（向下取整，至少 1 人）保底唤醒。
+  - 遍历:
+      人 in 回合.活跃:
+      - 设: 角色们[人].待看帖 = []
+      - 设: 可见作者 = 差集(关系.关注[人], 关系.拉黑[人])
+      - 遍历:
+          作者 in 可见作者:
+          - 遍历:
+              帖 in 筛选(物.帖, 作者=作者):
+              - 如果: 帖.id not in 角色们[人].已看帖
+                那么:
+                - 加入:
+                    目标: 角色们[人].待看帖
+                    值: '{{帖}}'
+      - 设: 排序后 = 排序(角色们[人].待看帖, 'id', '降序')
+      - 设: 排序后 = 排序(排序后, '回合', '降序')
+      - 设: 角色们[人].待看帖 = 取前(排序后, 8)
+      - 遍历:
+          帖 in 角色们[人].待看帖:
+          - 加入:
+              目标: 角色们[人].已看帖
+              值: '{{帖.id}}'
+  初始化关注:
+  - 设: 名单 = 角色们
+  - 设: 总人数 = 计数(名单)
+  - 如果: 总人数 > 1
+    那么:
+    - 遍历:
+        人 in 名单:
+        - 设: 我的序号 = 序号
+        - 设: 关系.关注[人] = []
+        - 重复:
+            次数: '2'
+            步骤:
+            - 设: 步长 = 序号 + 1
+            - 设: 左边 = (我的序号 - 步长) % 总人数
+            - 设: 右边 = (我的序号 + 步长) % 总人数
+            - 设: 邻人 = [名单[左边], 名单[右边]]
+            - 遍历:
+                目标人 in 邻人:
+                - 如果: 目标人 != 人
+                  那么:
+                  - 加入:
+                      目标: 关系.关注[人]
+                      值: '{{目标人}}'
+    - 设: 关系.关注 = 随机重连(关系.关注, 名单, 0.1)
+  初始化设定:
+  - 设: 总人数 = 计数(角色们)
+  - 设: 轮补顺序 = ['0', '-1', '1', '-2', '2']
+  - 设: 回合.立场池 = []
+  - 遍历:
+      键 in 轮补顺序:
+      - 设: 名额 = 取整(总人数 * 缺省(物.立场权重[键], 0))
+      - 重复:
+          次数: 名额
+          步骤:
+          - 加入:
+              目标: 回合.立场池
+              值: '{{转整数(键)}}'
+  - 设: 余数 = 总人数 - 计数(回合.立场池)
+  - 重复:
+      次数: 余数
+      步骤:
+      - 设: 补键 = 轮补顺序[序号 % 5]
+      - 加入:
+          目标: 回合.立场池
+          值: '{{转整数(补键)}}'
+  - 设: 回合.立场池 = 洗牌(回合.立场池)
+  - 遍历:
+      人 in 角色们:
+      - 设: 角色们[人].立场 = 回合.立场池[序号]
+      - 设: 名 = 选一个(物.名池)
+      - 设: 姓 = 选一个(物.姓池)
+      - 设: 新名 = 拼接(名, '_', 姓)
+      - 如果: 新名 in 回合.已用名
+        那么:
+        - 设: 新名 = 拼接(新名, 序号)
+      - 设: 角色们[人].username = 新名
+      - 加入:
+          目标: 回合.已用名
+          值: '{{新名}}'
+      - 记录:
+          role: '{{人}}'
+          round: 0
+          type: init_role
+          username: '{{新名}}'
+          立场: '{{角色们[人].立场}}'
   刷新活跃:
-    - set: "候选 = filter(roles, 活跃下轮 = true)"
-    - if: "count(候选) > 0"
-      then:
-        - set: "round.活跃 = 候选"
-      else:
-        - set: "抽样数 = floor(count(roles) / 5)"
-        - if: "抽样数 < 1"
-          then:
-            - set: "抽样数 = 1"
-        - set: "洗牌后 = shuffle(roles)"
-        - set: "round.活跃 = take(洗牌后, 抽样数)"
-    - each:
-        人 in roles:
-          - set: "roles.[人].活跃下轮 = false"
-
-  # 预留给 comments 插件的回合内展开挂接点。
+  - 设: 候选 = 筛选(角色们, 活跃下轮=true)
+  - 如果: 计数(候选) > 0
+    那么:
+    - 设: 回合.活跃 = 候选
+    否则:
+    - 设: 抽样数 = 取整(计数(角色们) / 5)
+    - 如果: 抽样数 < 1
+      那么:
+      - 设: 抽样数 = 1
+    - 设: 洗牌后 = 洗牌(角色们)
+    - 设: 回合.活跃 = 取前(洗牌后, 抽样数)
+  - 遍历:
+      人 in 角色们:
+      - 设: 角色们[人].活跃下轮 = false
   展开回合: []
 
-
 # === III. MOVEMENT ===
-movement:
-  - call: 初始化设定
-  - call: 初始化关注
-  - log: { type: init_network, round: 0, topic: "{{orch.matrix.topic}}", relations: "{{关系.关注}}" }
-  - set: "round.活跃 = roles"
-  - downbeat: { targets: roles, sheet: 开局, order: [发帖] }
-  - each:
-      人 in roles:
-        - set: "roles.[人].活跃下轮 = true"
-  - repeat:
-      times: "orch.matrix.rounds"
-      steps:
-        - next_bar: {}
-        - call: 刷新活跃
-        - call: 准备看板
-        - downbeat:
-            targets: "round.活跃"
-            sheet: 看板
-            clear: ["role.通知", "role.私信", "role.待看帖"]
-        - call: 展开回合
-        - listen:
-            targets: roles
-            prompt: "基于你目前看到的一切，你当前对「{{orch.matrix.topic}}」的立场是什么？请只回答一个 -2 到 2 之间的整数（-2=强烈反对, -1=轻度反对, 0=中立, 1=轻度支持, 2=强烈支持）。"
-        - log: { type: round_summary, round: "{{round.value}}", relations: { 关注: "{{关系.关注}}", 拉黑: "{{关系.拉黑}}" } }
-  - fine: true
+大纲:
+- 调用: 初始化设定
+- 调用: 初始化关注
+- 记录:
+    relations: '{{关系.关注}}'
+    round: 0
+    topic: '{{matrix.topic}}'
+    type: init_network
+- 设: 回合.活跃 = 角色们
+- 唤醒:
+    对象: 角色们
+    模板: 开局
+    结算顺序:
+    - 发帖
+- 遍历:
+    人 in 角色们:
+    - 设: 角色们[人].活跃下轮 = true
+- 重复:
+    次数: matrix.rounds
+    步骤:
+    - 推进回合: {}
+    - 调用: 刷新活跃
+    - 调用: 准备看板
+    - 唤醒:
+        对象: 回合.活跃
+        模板: 看板
+        发完清空:
+        - 角色.通知
+        - 角色.私信
+        - 角色.待看帖
+    - 调用: 展开回合
+    - 探针:
+        对象: 角色们
+        话术: 基于你目前看到的一切，你当前对「{{matrix.topic}}」的立场是什么？请只回答一个 -2 到 2 之间的整数（-2=强烈反对, -1=轻度反对, 0=中立, 1=轻度支持, 2=强烈支持）。
+    - 记录:
+        relations:
+          关注: '{{关系.关注}}'
+          拉黑: '{{关系.拉黑}}'
+        round: '{{回合.value}}'
+        type: round_summary
+- 结束: true

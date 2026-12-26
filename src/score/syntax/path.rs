@@ -6,7 +6,6 @@ use crate::score::syntax::lexicon::{kw_name, namespace_root, Style, NAMESPACES};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Root {
     Role,
-    SelfRef,
     Roles,
     Round,
     Object,
@@ -54,14 +53,8 @@ impl Path {
         let mut rest = &parts[1..];
         let root = match namespace_root(first) {
             Some("回合") => Root::Round,
-            Some("角色") => {
-                if first == "self" && rest.is_empty() {
-                    Root::SelfRef
-                } else {
-                    Root::Role
-                }
-            }
-            Some("roles") => Root::Roles,
+            Some("角色") => Root::Role,
+            Some("角色们") => Root::Roles,
             Some("物") => Root::Object,
             Some("关系") => Root::Relation,
             Some("matrix") => Root::Param,
@@ -142,8 +135,7 @@ impl Path {
     pub fn fmt_style(&self, style: Style) -> String {
         let mut out = match &self.root {
             Root::Role => kw_name(NAMESPACES, "角色", style).to_string(),
-            Root::SelfRef => "self".to_string(),
-            Root::Roles => kw_name(NAMESPACES, "roles", style).to_string(),
+            Root::Roles => kw_name(NAMESPACES, "角色们", style).to_string(),
             Root::Round => kw_name(NAMESPACES, "回合", style).to_string(),
             Root::Object => kw_name(NAMESPACES, "物", style).to_string(),
             Root::Relation => kw_name(NAMESPACES, "关系", style).to_string(),

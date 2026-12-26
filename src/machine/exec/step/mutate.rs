@@ -57,7 +57,10 @@ pub fn exec_inline_steps(
             }
             Step::遍历(s) => {
                 let items = resolve_source(cp, &s.来源, scope)?;
-                let bind = s.记为.clone().unwrap_or_else(|| "项".into());
+                let bind = crate::score::syntax::lexicon::normalize_bind(
+                    s.记为.as_deref().unwrap_or("项"),
+                )
+                .to_string();
                 for (idx, item) in items.into_iter().enumerate() {
                     scope.insert("序号".into(), json!(idx));
                     scope.insert(bind.clone(), item);

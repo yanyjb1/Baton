@@ -46,7 +46,10 @@ fn loop_locals(
     let mut sub = locals.clone();
     sub.insert("序号".to_string(), Ty::Int);
     if let Some(b) = bind {
-        sub.insert(b.clone(), elem);
+        sub.insert(
+            crate::score::syntax::lexicon::normalize_bind(b).to_string(),
+            elem,
+        );
     }
     sub
 }

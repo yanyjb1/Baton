@@ -481,7 +481,7 @@ pub const NAMESPACES: &[Keyword] = &[
         "回合变量命名空间",
     ),
     kw("角色", "role|voice|self", "role|voice|self", "当前角色属性"),
-    kw("roles|全体角色", "roles", "roles", "全体角色集合"),
+    kw("角色们|roles", "roles", "roles", "全体角色集合"),
     kw("物", "object|props", "object|props", "物件集合"),
     kw("关系", "relation|chord", "relation|chord", "关系图"),
     kw("matrix", "matrix", "matrix", "参数命名空间"),
@@ -575,6 +575,15 @@ pub fn is_rng_op(name: &str) -> bool {
 pub fn resolve_role_field(key: &str) -> Option<&'static str> {
     let k = ROLE_FIELDS.iter().find(|k| k.matches(key))?;
     Some(if k.zh.contains('|') { k.en } else { k.zh })
+}
+
+// Normalize a loop binding variable name: `角色`/`role`/`voice`/`self` binds the active `role`.
+pub fn normalize_bind(name: &str) -> &str {
+    if namespace_root(name) == Some("角色") {
+        "role"
+    } else {
+        name
+    }
 }
 
 // Canonical `zh` root for a leading path segment, or None for a local variable.

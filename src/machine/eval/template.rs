@@ -102,10 +102,11 @@ fn render_nodes(
             }
             Node::Each { source, bind, body } => {
                 let items = resolve_source_read(cp, source, scope)?;
+                let key = crate::score::syntax::lexicon::normalize_bind(bind);
                 for (i, item) in items.into_iter().enumerate() {
                     let mut inner = scope.clone();
                     inner.insert("序号".to_string(), json!(i));
-                    inner.insert(bind.clone(), item);
+                    inner.insert(key.to_string(), item);
                     out.push_str(&render_nodes(templates, actions, cp, body, &inner, depth)?);
                 }
             }

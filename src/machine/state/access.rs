@@ -61,13 +61,18 @@ pub fn read_resolved(cp: &Checkpoint, path: &ResolvedPath, scope: &Scope) -> Val
                 None => Value::Object(cp.round_vars.clone().into_iter().collect()),
             }
         }
-        Root::SelfRef => scope.get("role").cloned().unwrap_or(Value::Null),
-        Root::Role => scope
-            .get("role")
-            .and_then(Value::as_str)
-            .and_then(|n| cp.roles.get(n))
-            .map(|v| descend_role_ref(v, rest))
-            .unwrap_or(Value::Null),
+        Root::Role => {
+            if rest.is_empty() {
+                scope.get("role").cloned().unwrap_or(Value::Null)
+            } else {
+                scope
+                    .get("role")
+                    .and_then(Value::as_str)
+                    .and_then(|n| cp.roles.get(n))
+                    .map(|v| descend_role_ref(v, rest))
+                    .unwrap_or(Value::Null)
+            }
+        }
         Root::Roles => {
             if rest.is_empty() {
                 return Value::Array(cp.ordered_roles().into_iter().map(|k| json!(k)).collect());
@@ -121,9 +126,11 @@ pub fn write_resolved(cp: &mut Checkpoint, path: &ResolvedPath, value: Value, sc
     let rest = path.segs.as_slice();
     match &path.root {
         Root::Role => {
-            if let Some(rname) = scope.get("role").and_then(Value::as_str).map(String::from) {
-                if let Some(root) = cp.roles.get_mut(&rname) {
-                    set_nested(root, &role_field_segs(rest), value);
+            if !rest.is_empty() {
+                if let Some(rname) = scope.get("role").and_then(Value::as_str).map(String::from) {
+                    if let Some(root) = cp.roles.get_mut(&rname) {
+                        set_nested(root, &role_field_segs(rest), value);
+                    }
                 }
             }
         }
@@ -158,7 +165,7 @@ pub fn write_resolved(cp: &mut Checkpoint, path: &ResolvedPath, value: Value, sc
                 set_nested(existing, rest, value);
             }
         }
-        Root::SelfRef | Root::Param => {}
+        Root::Param => {}
     }
 }
 
