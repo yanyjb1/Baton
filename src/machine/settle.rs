@@ -37,7 +37,7 @@ pub(crate) fn apply_retry_reply(
     if let Some(Value::Object(map)) = cp.roles.get_mut(role_name) {
         map.insert("最新".into(), json!(reply_text));
     }
-    let (matched, unmatched) = parse_reply(reply_text, &score.actions, &pending.action_order, cp);
+    let (matched, unmatched) = parse_reply(reply_text, &score.actions, &pending.action_order, cp, role_name);
     if !unmatched.is_empty() {
         cp.pending_logs.push_back(LogData::Unmatched {
             round: cp.round,
@@ -223,7 +223,7 @@ pub(crate) fn apply_wake_replies(
         if let Some(Value::Object(map)) = cp.roles.get_mut(role_name) {
             map.insert("最新".into(), json!(reply_text));
         }
-        let (matched, unmatched) = parse_reply(reply_text, &score.actions, &pending.action_order, cp);
+        let (matched, unmatched) = parse_reply(reply_text, &score.actions, &pending.action_order, cp, role_name);
         if !unmatched.is_empty() {
             unmatched_items.push(UnmatchedItem {
                 role: role_name.clone(),

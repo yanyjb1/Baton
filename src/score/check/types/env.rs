@@ -6,6 +6,7 @@ use crate::score::syntax::lexicon::ROLE_FIELDS;
 use crate::score::syntax::path::{Path, Root, Seg};
 use crate::score::syntax::slot::{parse_format_slots, SlotKind};
 
+use super::infer::infer_expr;
 use super::value::infer_json;
 use super::Ty;
 
@@ -61,46 +62,48 @@ impl TypeEnv {
         let relations = score.relations.keys().cloned().collect();
         let ranged = collect_ranged(score);
 
-        let mut action_slots = BTreeMap::new();
-        for (name, spec) in &score.actions {
-            let mut slots = BTreeMap::new();
-            match parse_format_slots(&spec.格式) {
-                Ok(parsed) => {
-                    for (slot_name, kind) in parsed {
-                        if let SlotKind::Path(path) = &kind {
-                            validate_slot_path(
-                                name,
-                                &slot_name,
-                                path,
-                                &role_fields,
-                                &objects,
-                                &mut errors,
-                            );
-                        }
-                        slots.insert(slot_name, slot_kind_ty(&kind));
-                    }
-                }
-                Err(e) => errors.push(format!("动作 `{name}` 格式错误: {e}")),
-            }
-            action_slots.insert(name.clone(), slots);
-        }
-
         let func_params = score
             .funcs
             .iter()
             .map(|(k, v)| (k.clone(), v.参数.clone()))
             .collect();
 
-        let env = Self {
+        let mut env = Self {
             param_fields,
             role_fields,
             round_fields,
             objects,
             relations,
-            action_slots,
+            action_slots: BTreeMap::new(),
             func_params,
             ranged,
         };
+
+        let empty_locals = BTreeMap::new();
+        for (name, spec) in &score.actions {
+            let mut slots = BTreeMap::new();
+            match parse_format_slots(&spec.格式) {
+                Ok(parsed) => {
+                    for (slot_name, kind) in parsed {
+                        if let SlotKind::Expr { source, field } = &kind {
+                            let loc = format!("动作.{name}.槽位.{slot_name}");
+                            let _ = infer_expr(source, &env, &empty_locals, &loc, &mut errors);
+                            if let Some(f) = field {
+                                if !env.role_fields.contains_key(f) {
+                                    errors.push(format!(
+                                        "{loc}: 引用了未声明的匹配字段 `{f}`"
+                                    ));
+                                }
+                            }
+                        }
+                        slots.insert(slot_name, slot_kind_ty(&kind));
+                    }
+                }
+                Err(e) => errors.push(format!("动作 `{name}` 格式错误: {e}")),
+            }
+            env.action_slots.insert(name.clone(), slots);
+        }
+
         (env, errors)
     }
 
@@ -191,41 +194,10 @@ impl TypeEnv {
 
 fn slot_kind_ty(kind: &SlotKind) -> Ty {
     match kind {
-        SlotKind::Str | SlotKind::Path(_) => Ty::Str,
+        SlotKind::Str | SlotKind::Expr { .. } => Ty::Str,
         SlotKind::Int => Ty::Int,
         SlotKind::Float => Ty::Float,
         SlotKind::Bool => Ty::Bool,
-    }
-}
-
-fn validate_slot_path(
-    act_name: &str,
-    slot_name: &str,
-    path: &Path,
-    role_fields: &BTreeMap<String, Ty>,
-    objects: &BTreeMap<String, Ty>,
-    errors: &mut Vec<String>,
-) {
-    match path.root {
-        Root::Role => {
-            if let Some(Seg::Lit(field)) = path.segs.first() {
-                if !role_fields.contains_key(field) {
-                    errors.push(format!(
-                        "动作 `{act_name}` 槽位 `{slot_name}` 引用了未声明的角色字段 `{path}`"
-                    ));
-                }
-            }
-        }
-        Root::Object => {
-            if let Some(Seg::Lit(field)) = path.segs.first() {
-                if !objects.contains_key(field) {
-                    errors.push(format!(
-                        "动作 `{act_name}` 槽位 `{slot_name}` 引用了未声明的物集合 `{path}`"
-                    ));
-                }
-            }
-        }
-        _ => {}
     }
 }
 

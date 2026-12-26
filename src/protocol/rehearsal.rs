@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use crate::machine::advance::{advance, drain};
 use crate::machine::emit::{CallVerb, LogData};
+use crate::machine::eval::reply::slot_candidates;
 use crate::machine::exec::block::BlockTable;
 use crate::machine::settle::{apply_retry_reply, apply_wake_replies};
 use crate::machine::state::checkpoint::{init_checkpoint, Checkpoint};
@@ -17,8 +18,6 @@ use crate::machine::state::types::RoleInfo;
 use crate::protocol::wire::log_to_json;
 use crate::score::schema::{ActionSpec, Score};
 use crate::score::syntax::brace;
-use crate::score::syntax::lexicon::resolve_role_field;
-use crate::score::syntax::path::{Path as ScorePath, Root, Seg};
 use crate::score::syntax::slot::{parse_slot_spec, SlotKind};
 use crate::score::tools::csv;
 
@@ -295,93 +294,23 @@ fn render_mock_action(spec: &ActionSpec, role: &str, round: usize, cp: &mut Chec
                 SlotKind::Float => format!("{:.2}", cp.rng.next_f64() * 10.0),
                 SlotKind::Bool => cp.rng.chance(0.5).to_string(),
                 SlotKind::Str => format!("mock_{role}_r{round}_{}", cp.rng.gen_range(0, 1000)),
-                SlotKind::Path(path) => sample_slot_path(path, cp)
-                    .unwrap_or_else(|| format!("mock_{role}_r{round}_{}", cp.rng.gen_range(0, 1000))),
+                SlotKind::Expr { source, field } => {
+                    let mut cands: Vec<String> = slot_candidates(source, field.as_deref(), cp, role)
+                        .into_iter()
+                        .map(|(display, _)| display)
+                        .collect();
+                    if cands.is_empty() {
+                        format!("mock_{role}_r{round}_{}", cp.rng.gen_range(0, 1000))
+                    } else {
+                        let idx = cp.rng.gen_range(0, cands.len());
+                        cands.swap_remove(idx)
+                    }
+                }
             };
             out.push_str(&val);
         }
     }
     out
-}
-
-fn collect_object_candidates(cur: &Value, segs: &[&str], out: &mut Vec<String>) {
-    match segs.split_first() {
-        None => match cur {
-            Value::Object(map) => out.extend(map.keys().cloned()),
-            Value::Array(arr) => {
-                for v in arr {
-                    if let Some(s) = v.as_str() {
-                        out.push(s.to_string());
-                    } else if v.is_number() || v.is_boolean() {
-                        out.push(v.to_string());
-                    }
-                }
-            }
-            Value::String(s) => out.push(s.clone()),
-            other if other.is_number() || other.is_boolean() => out.push(other.to_string()),
-            _ => {}
-        },
-        Some((&head, tail)) => match cur {
-            Value::Object(map) => {
-                if let Some(next) = map.get(head) {
-                    collect_object_candidates(next, tail, out);
-                }
-            }
-            Value::Array(arr) => {
-                for item in arr {
-                    collect_object_candidates(item, segs, out);
-                }
-            }
-            _ => {}
-        },
-    }
-}
-
-fn sample_slot_path(path: &ScorePath, cp: &mut Checkpoint) -> Option<String> {
-    let segs: Vec<&str> = path
-        .segs
-        .iter()
-        .filter_map(|s| match s {
-            Seg::Lit(k) => Some(k.as_str()),
-            Seg::Dyn(_) => None,
-        })
-        .collect();
-    let mut candidates = Vec::new();
-    match path.root {
-        Root::Role => {
-            if segs.is_empty() {
-                candidates = cp.ordered_roles();
-            } else {
-                let first = resolve_role_field(segs[0]).unwrap_or(segs[0]);
-                for role_id in cp.ordered_roles() {
-                    let mut cur = cp
-                        .roles
-                        .get(&role_id)
-                        .and_then(Value::as_object)
-                        .and_then(|m| m.get(first));
-                    for &s in &segs[1..] {
-                        cur = cur.and_then(Value::as_object).and_then(|m| m.get(s));
-                    }
-                    if let Some(s) = cur.and_then(Value::as_str) {
-                        candidates.push(s.to_string());
-                    }
-                }
-            }
-        }
-        Root::Object => {
-            if let Some((&first, tail)) = segs.split_first() {
-                if let Some(root) = cp.objects.get(first) {
-                    collect_object_candidates(root, tail, &mut candidates);
-                }
-            }
-        }
-        _ => {}
-    }
-    if candidates.is_empty() {
-        return None;
-    }
-    let idx = cp.rng.gen_range(0, candidates.len() - 1);
-    Some(candidates.swap_remove(idx))
 }
 
 // Strip `{{...}}` wrappers from `--param` values so `matrix.*` reads e.g. `a + b` as a bare expression.
