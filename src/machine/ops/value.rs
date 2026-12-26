@@ -2,12 +2,21 @@
 // integer-friendly number output, display formatting, and truthiness.
 use serde_json::{json, Value};
 
-// Keep whole-number arithmetic results as JSON integers so array indexing and `取模` work cleanly.
+// Keep whole-number arithmetic results as JSON integers and strip IEEE-754 trailing noise
+// (e.g. `506 - 9.9 - 9.9 = 486.20000000000005` -> `486.2`) so displayed balances and comparisons stay clean.
 pub fn num_json(v: f64) -> Value {
-    if v.is_finite() && v.fract() == 0.0 && v >= i64::MIN as f64 && v <= i64::MAX as f64 {
-        json!(v as i64)
+    if !v.is_finite() {
+        return json!(v);
+    }
+    let clean = if v == 0.0 {
+        0.0
     } else {
-        json!(v)
+        format!("{v:.12e}").parse::<f64>().unwrap_or(v)
+    };
+    if clean.fract() == 0.0 && clean >= i64::MIN as f64 && clean <= i64::MAX as f64 {
+        json!(clean as i64)
+    } else {
+        json!(clean)
     }
 }
 
