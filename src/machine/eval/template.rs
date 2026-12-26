@@ -64,7 +64,12 @@ fn render_nodes(
             }
             Node::Action(name) => {
                 if let Some(spec) = actions.and_then(|m| m.get(name)) {
-                    out.push_str(&format_action_menu(spec));
+                    let desc = if spec.说明.is_empty() {
+                        String::new()
+                    } else {
+                        render_with_actions(templates, actions, cp, &spec.说明, scope, depth + 1)?
+                    };
+                    out.push_str(&format_action_menu(&spec.格式, &desc));
                 } else {
                     out.push_str(&format!("{{{{动作.{name}}}}}"));
                 }

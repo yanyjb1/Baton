@@ -92,8 +92,8 @@ pub struct FuncSpec {
 pub struct ActionSpec {
     #[serde(default, alias = "format", skip_serializing_if = "String::is_empty")]
     pub 格式: String,
-    #[serde(default, alias = "description", skip_serializing_if = "String::is_empty")]
-    pub 说明: String,
+    #[serde(default, alias = "description", skip_serializing_if = "Template::is_empty")]
+    pub 说明: Template,
     #[serde(default, rename = "别名", alias = "aliases", skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
     #[serde(default, alias = "required", skip_serializing_if = "std::ops::Not::not")]

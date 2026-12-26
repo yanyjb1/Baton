@@ -250,12 +250,12 @@ fn match_parts(
 }
 
 // Render an action menu line for `{{动作.NAME}}`.
-pub fn format_action_menu(spec: &ActionSpec) -> String {
-    let shown = slotize(&spec.格式);
-    if spec.说明.is_empty() {
+pub fn format_action_menu(pattern: &str, desc: &str) -> String {
+    let shown = slotize(pattern);
+    if desc.is_empty() {
         shown
     } else {
-        format!("{shown}  （{}）", spec.说明)
+        format!("{shown}  （{desc}）")
     }
 }
 

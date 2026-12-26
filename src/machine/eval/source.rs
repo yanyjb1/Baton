@@ -39,16 +39,14 @@ pub fn eval_data(
     })
 }
 
-fn source_items(base: Value, inject_id: bool) -> Vec<Value> {
+fn source_items(base: Value) -> Vec<Value> {
     match base {
         Value::Array(arr) => arr,
         Value::Object(map) => map
             .into_iter()
             .map(|(k, mut v)| {
-                if inject_id {
-                    if let Value::Object(o) = &mut v {
-                        o.entry("id".to_string()).or_insert_with(|| json!(k));
-                    }
+                if let Value::Object(o) = &mut v {
+                    o.entry("id".to_string()).or_insert_with(|| json!(k));
                 }
                 v
             })
@@ -69,7 +67,7 @@ pub(crate) fn filter_candidates(
             .filter_map(|n| cp.roles.get(&n).cloned().map(|props| (props, json!(n))))
             .collect()
     } else {
-        source_items(read_path(cp, base, scope), true)
+        source_items(read_path(cp, base, scope))
             .into_iter()
             .map(|item| (item.clone(), item))
             .collect()
@@ -78,7 +76,7 @@ pub(crate) fn filter_candidates(
 
 // Expand a source expression for `遍历` / `唤醒` / `探针`; operators advance the real RNG.
 pub fn resolve_source(cp: &mut Checkpoint, src: &Expr, scope: &Scope) -> Result<Vec<Value>, String> {
-    Ok(source_items(eval_expr_cp(cp, src, scope)?, false))
+    Ok(source_items(eval_expr_cp(cp, src, scope)?))
 }
 
 // Read-only source expansion for templates: keeps RNG frozen.
@@ -87,5 +85,5 @@ pub fn resolve_source_read(
     src: &Expr,
     scope: &Scope,
 ) -> Result<Vec<Value>, String> {
-    Ok(source_items(eval_expr_read(cp, src, scope)?, false))
+    Ok(source_items(eval_expr_read(cp, src, scope)?))
 }
